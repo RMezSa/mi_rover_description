@@ -1,0 +1,91 @@
+<?xml version="1.0"?>
+<robot name="mi_rover_tesis" xmlns:xacro="http://ros.org/wiki/xacro">
+
+  <xacro:include filename="$(find mi_rover_description)/urdf/chasis.urdf" />
+
+  <xacro:include filename="$(find mi_rover_description)/urdf/wheel.xacro" />
+
+  <xacro:llanta prefijo="delantera_izq" x="0.3937" y="0.315" z="0.15" roll="0" pitch="0" yaw="0" />
+  <xacro:llanta prefijo="delantera_der" x="0.3937" y="-0.315" z="0.15" roll="0" pitch="0" yaw="0" />
+  <xacro:llanta prefijo="trasera_izq" x="-0.3437" y="0.315" z="0.15" roll="0" pitch="0" yaw="0" />
+  <xacro:llanta prefijo="trasera_der" x="-0.3437" y="-0.315" z="0.15" roll="0" pitch="0" yaw="0" />
+
+  <xacro:include filename="$(find mi_rover_description)/urdf/brazo.urdf" />
+
+  <joint name="chasis_a_brazo_joint" type="fixed">
+    <parent link="Chasis"/>
+    <child link="base"/>
+    <origin xyz="0.22 0.0 0.475" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Virtual camera: mounted above the arm, looking 30° down at the keyboard work area -->
+  <link name="camera_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><box size="0.04 0.08 0.03"/></geometry>
+      <material name=""><color rgba="0.1 0.1 0.1 1"/></material>
+    </visual>
+    <inertial>
+      <mass value="0.05"/>
+      <inertia ixx="1e-6" ixy="0" ixz="0" iyy="1e-6" iyz="0" izz="1e-6"/>
+    </inertial>
+  </link>
+
+  <joint name="camera_joint" type="fixed">
+    <parent link="Chasis"/>
+    <child link="camera_link"/>
+    <!-- 28 cm forward, 55 cm up from Chasis; tilted 30° (0.5236 rad) nose-down -->
+    <origin xyz="0.28 0.0 0.55" rpy="0 -0.5236 0"/>
+  </joint>
+
+  <!-- Optical frame: z-forward, x-right, y-down (ROS camera convention) -->
+  <link name="camera_optical_frame"/>
+  <joint name="camera_optical_joint" type="fixed">
+    <parent link="camera_link"/>
+    <child link="camera_optical_frame"/>
+    <origin xyz="0 0 0" rpy="-1.5708 0 -1.5708"/>
+  </joint>
+
+  <!-- Ignition Gazebo camera sensor — topics bridged to /zed2i/... by the launch file -->
+  <gazebo reference="camera_link">
+    <sensor name="camera_sensor" type="camera">
+      <always_on>1</always_on>
+      <update_rate>15</update_rate>
+      <visualize>false</visualize>
+      <camera name="camera">
+        <!-- 60° FoV matches zed_aruco_node defaults: fx=fy=700 at 1280x720 -->
+        <horizontal_fov>1.047</horizontal_fov>
+        <image>
+          <width>1280</width>
+          <height>720</height>
+          <format>R8G8B8</format>
+        </image>
+        <clip>
+          <near>0.05</near>
+          <far>10.0</far>
+        </clip>
+      </camera>
+    </sensor>
+  </gazebo>
+
+  <gazebo>
+    <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+        <left_joint>delantera_izq_wheel_joint</left_joint>
+        <left_joint>trasera_izq_wheel_joint</left_joint>
+  
+        <right_joint>delantera_der_wheel_joint</right_joint>
+        <right_joint>trasera_der_wheel_joint</right_joint>
+  
+        <wheel_separation>0.63</wheel_separation>
+        <wheel_radius>0.15</wheel_radius>
+  
+        <topic>cmd_vel</topic>
+        <left_joint_direction>-1</left_joint_direction>
+    </plugin>
+  </gazebo>
+  <gazebo>
+    <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+      <parameters>$(find mi_rover_description)/config/controllers.yaml</parameters>
+    </plugin>
+  </gazebo>
+</robot>
