@@ -29,4 +29,4 @@ source install/setup.bash
 ros2 launch mi_rover_description gazebo.launch.py
 ```
 
-See `autonomous_typing_zed/SIM_CHECKPOINT.md` for the full bring-up.
+See [SIM_CHECKPOINT.md](https://github.com/RMezSa/autonomous_typing_zed/blob/main/docs/dev/SIM_CHECKPOINT.md) in `autonomous_typing_zed` for the full bring-up.
