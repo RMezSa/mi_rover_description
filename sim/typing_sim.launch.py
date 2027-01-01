@@ -28,7 +28,8 @@ def generate_launch_description():
     with open(real, 'w') as f:
         deg = lambda name: float(os.environ.get(name) or 0)
         f.write(imperfect(model(cam_tilt=str(math.radians(deg('SIM_CAM_TILT_DEG'))),
-                                cam_pan=str(math.radians(deg('SIM_CAM_PAN_DEG')))),
+                                cam_pan=str(math.radians(deg('SIM_CAM_PAN_DEG'))),
+                                cam_hz=os.environ.get('SIM_CAM_HZ') or '15'),
                           deg('SIM_JOINT_ERR_DEG'), deg('SIM_PLAY_DEG'), int(os.environ.get('SIM_SEED') or 1)))
     spawner = lambda c: Node(package='controller_manager', executable='spawner', arguments=[c])
     return LaunchDescription([
@@ -50,6 +51,9 @@ def generate_launch_description():
              parameters=[{'publish_on_action': True, 'start_pose_deg': [0.0, 90.0, 0.0, 0.0, 0.0]}]),
         Node(package='zed_aruco', executable='key_typer', output='screen',
              parameters=[{'keymap': os.path.join(out, 'keymap.json'),
+                          'contact_sensor': os.environ.get('SIM_CONTACT') != 'none',
                           'visual_servo': os.environ.get('SIM_SERVO', '1') != '0',
-                          **({'kp': float(os.environ['SIM_KP'])} if os.environ.get('SIM_KP') else {})}]),
+                          'compensate_delay': os.environ.get('SIM_COMP') != '0',
+                          **{k: float(os.environ['SIM_' + k.upper()]) for k in ('kp', 'ki')
+                             if os.environ.get('SIM_' + k.upper())}}]),
     ])

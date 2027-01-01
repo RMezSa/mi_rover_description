@@ -32,6 +32,7 @@
   <xacro:arg name="cam_up" default="0.21"/>
   <xacro:arg name="cam_tilt" default="0.0"/>
   <xacro:arg name="cam_pan" default="0.0"/>
+  <xacro:arg name="cam_hz" default="15"/>
   <xacro:property name="cam_x" value="$(arg cam_up)"/>
   <xacro:property name="cam_y" value="$(arg cam_along)"/>
   <link name="camera_link">
@@ -48,7 +49,7 @@
   <joint name="camera_optical_joint" type="fixed"><parent link="camera_link"/><child link="camera_optical_frame"/>
     <origin xyz="0.02 0 0" rpy="${-pi/2} 0 ${-pi/2}"/></joint>
   <gazebo reference="camera_link">
-    <sensor name="zed" type="camera"><pose>0.02 0 0 0 0 0</pose><always_on>1</always_on><update_rate>5</update_rate>
+    <sensor name="zed" type="camera"><pose>0.02 0 0 0 0 0</pose><always_on>1</always_on><update_rate>$(arg cam_hz)</update_rate>
       <topic>zed/image</topic>
       <camera name="zed">
         <!-- Real camera calibration at 1080p: fx 1068 over 1920 px = 84 degrees -->

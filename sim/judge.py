@@ -18,12 +18,13 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import Image, JointState
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keyboard  # noqa: E402
 
 PRESS_DEPTH = 0.002   # a key counts once the tip is 2 mm past the key surface
+TRIP_DEPTH = 0.003    # the fingertip switch is stiffer than the key, so it trips after the key does
 
 
 def quat(q):
@@ -45,9 +46,10 @@ class Judge(Node):
         self.typed, self.errors, self.down = [], [], False
         self.pos, self.R, self.word = None, None, ''
         self.peak, self.depths = 0.0, []
+        self.contact_pub = self.create_publisher(Bool, '/keyboard/contact_pressed', 10)   # the simulated sensor
         self.belief = []   # how far the real tip is from where the software believes it is, in mm
         self.create_subscription(TFMessage, '/model/mi_rover/pose', self.on_pose, 50)
-        self.image, self.joints = None, {}
+        self.image, self.joints, self.frames = None, {}, 0
         self.create_subscription(JointState, '/joint_states', self.on_joints, 10)
         self.create_subscription(Image, '/zed/image', self.on_image, qos_profile_sensor_data)
 
@@ -55,6 +57,7 @@ class Judge(Node):
         self.joints = {n: round(math.degrees(p), 1) for n, p in zip(m.name, m.position) if 'Joint' in n}
 
     def on_image(self, m):
+        self.frames += 1
         self.image = m
 
     def on_status(self, m):
@@ -70,6 +73,8 @@ class Judge(Node):
         if self.pos is None:
             return
         p = self.R.T @ (np.array([t.x, t.y, t.z]) - self.pos)
+        if os.environ.get('SIM_CONTACT') not in ('dead', 'none'):
+            self.contact_pub.publish(Bool(data=bool(p[2] > TRIP_DEPTH)))
         if p[2] > 0:
             self.peak = max(self.peak, p[2])
         elif self.peak > 0:
@@ -120,6 +125,7 @@ def main():
     if not j.wait(lambda: j.status == 'ready', 25):
         sys.exit('controller never became ready')
     rows = []
+    j.frames, started = 0, time.time()
     for i in range(n):
         word = ''.join(rng.choice('abcdefghijklmnopqrstuvwxyz') for _ in range(rng.randint(3, 6)))
         pose = (1.07 + rng.uniform(-.03, .03), rng.uniform(-.05, .05),
@@ -143,6 +149,7 @@ def main():
         e = [math.hypot(a, b) for _, a, b in errors]
         print(f"{i+1:3d} {word:7s}-> {''.join(k if len(k)==1 else '<'+k+'>' for k in rows[-1]['typed']):10s} "
               f"{'OK  ' if ok else 'FAIL'} {rows[-1]['seconds']:5.1f}s  worst miss {max(e, default=float('nan')):4.1f} mm  shallowest {min(depths, default=float('nan')):3.1f} mm  {j.status}", flush=True)
+    fps, asked = j.frames / (time.time() - started), float(os.environ.get('SIM_CAM_HZ') or 15)
     e = [math.hypot(a, b) for r in rows for _, a, b in r['errors']]
     letters = sum(len(r['word']) for r in rows)
     good = sum(a == b for r in rows for a, b in zip(r['word'], r['typed']))
@@ -150,6 +157,8 @@ def main():
           f"miss median {np.median(e) if e else float('nan'):.1f} mm, max {max(e, default=float('nan')):.1f} mm   "
           f"{sum(r['seconds'] for r in rows)/letters:.1f} s per letter   "
           f"software wrong about the tip by {np.median(j.belief) if j.belief else float('nan'):.1f} mm")
+    print(f'camera {fps:.0f} frames per second' + ('' if fps > 0.7*asked else
+          f', asked for {asked:.0f}: the computer is overloaded, do not trust this run'))
     json.dump(rows, open(os.path.join(os.environ['SIM_OUT'], f'result_{seed}.json'), 'w'), indent=1)
 
 
