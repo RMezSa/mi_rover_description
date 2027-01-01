@@ -13,6 +13,7 @@ from cv_bridge import CvBridge
 import numpy as np
 import rclpy
 import tf2_ros
+from tf2_msgs.msg import TFMessage
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
@@ -44,7 +45,8 @@ class Judge(Node):
         self.typed, self.errors, self.down = [], [], False
         self.pos, self.R, self.word = None, None, ''
         self.peak, self.depths = 0.0, []
-        self.create_timer(0.005, self.watch)
+        self.belief = []   # how far the real tip is from where the software believes it is, in mm
+        self.create_subscription(TFMessage, '/model/mi_rover/pose', self.on_pose, 50)
         self.image, self.joints = None, {}
         self.create_subscription(JointState, '/joint_states', self.on_joints, 10)
         self.create_subscription(Image, '/zed/image', self.on_image, qos_profile_sensor_data)
@@ -58,12 +60,14 @@ class Judge(Node):
     def on_status(self, m):
         self.status = m.data
 
-    def watch(self):
+    def on_pose(self, m):
+        for t in m.transforms:
+            if t.child_frame_id.split('::')[-1].split('/')[-1] == 'finger_tip':
+                self.watch(t.transform.translation)
+
+    def watch(self, t):
+        """t is the true fingertip position from Gazebo. The rover model sits at the world origin."""
         if self.pos is None:
-            return
-        try:
-            t = self.buf.lookup_transform('world', 'finger_tip', Time()).transform.translation
-        except tf2_ros.TransformException:
             return
         p = self.R.T @ (np.array([t.x, t.y, t.z]) - self.pos)
         if p[2] > 0:
@@ -83,6 +87,11 @@ class Judge(Node):
             n = len(self.typed) - 1
             x, y = self.keys[self.word[n]][:2] if n < len(self.word) else (x, y)
             self.errors.append((near, 1000*(p[0]-x), 1000*(p[1]-y)))
+            try:
+                b = self.buf.lookup_transform('world', 'finger_tip', Time()).transform.translation
+                self.belief.append(round(1000*math.dist((b.x, b.y, b.z), (t.x, t.y, t.z)), 1))
+            except tf2_ros.TransformException:
+                pass
 
     def place(self, x, y, z, yaw):
         """Move the keyboard. x right, y down and z into the panel, seen from the rover."""
@@ -139,7 +148,8 @@ def main():
     good = sum(a == b for r in rows for a, b in zip(r['word'], r['typed']))
     print(f"\nWORDS {sum(r['ok'] for r in rows)}/{n}   LETTERS {good}/{letters}   "
           f"miss median {np.median(e) if e else float('nan'):.1f} mm, max {max(e, default=float('nan')):.1f} mm   "
-          f"{sum(r['seconds'] for r in rows)/letters:.1f} s per letter")
+          f"{sum(r['seconds'] for r in rows)/letters:.1f} s per letter   "
+          f"software wrong about the tip by {np.median(j.belief) if j.belief else float('nan'):.1f} mm")
     json.dump(rows, open(os.path.join(os.environ['SIM_OUT'], f'result_{seed}.json'), 'w'), indent=1)
 
 
