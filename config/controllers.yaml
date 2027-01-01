@@ -8,6 +8,15 @@ controller_manager:
     brazo_controller:
       type: joint_trajectory_controller/JointTrajectoryController
 
+    finger_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+
+finger_controller:
+  ros__parameters:
+    joints: [finger_joint]
+    command_interfaces: [position]
+    state_interfaces: [position, velocity]
+
 brazo_controller:
   ros__parameters:
     joints:

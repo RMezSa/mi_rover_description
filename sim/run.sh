@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# One command: build, launch, type random words on a moving keyboard, print the score.
+#   sim/run.sh [trials] [seed]        TYPING_REPO=<autonomous_typing_zed checkout>
+#   SIM_CAM_TILT_DEG=1 / SIM_CAM_PAN_DEG=1  tilt the real camera down / turn it left, without telling the software
+#   SIM_JOINT_ERR_DEG=0.5  every arm joint is off by 0.5 degrees, in random directions
+#   SIM_PLAY_DEG=0.5       every arm joint has 0.5 degrees of free play that the encoders cannot see
+#   SIM_KP=1.0  try another loop gain
+#   SIM_SERVO=0  turn the camera loop off          SIM_TAG=x  keep results in a separate folder
+set -e
+HERE=$(cd "$(dirname "$0")/.." && pwd); N=${1:-3}; SEED=${2:-1}
+: "${TYPING_REPO:?set TYPING_REPO to the autonomous_typing_zed checkout}"
+CACHE=${SIM_CACHE:-$HOME/.cache/typing_sim}; OUT=out_${SIM_TAG:+${SIM_TAG}_}$SEED; mkdir -p "$CACHE/$OUT"
+docker run --rm --network none --cpus "${SIM_CPUS:-8}" -u "$(id -u):$(id -g)" -e HOME=/tmp \
+  -e SIM_OUT=/cache/$OUT -e SIM_CAM_TILT_DEG -e SIM_CAM_PAN_DEG -e SIM_JOINT_ERR_DEG -e SIM_PLAY_DEG -e SIM_KP -e SIM_SEED=$SEED -e SIM_SERVO=${SIM_SERVO:-1} -e LIBGL_ALWAYS_SOFTWARE=1 -e ROS_LOCALHOST_ONLY=1 -e IGN_IP=127.0.0.1 -e IGN_PARTITION=typing \
+  -v "$HERE":/src/mi_rover_description:ro -v "$TYPING_REPO/src":/src/typing:ro -v "$CACHE":/cache \
+  "${SIM_IMAGE:-ros2_humble_gazebo:latest}" bash -c '
+    source /opt/ros/humble/setup.bash; cd /cache
+    flock build.lock colcon build --symlink-install --base-paths /src --packages-select typing_interfaces arm_ik zed_aruco mi_rover_description \
+      > $SIM_OUT/build.log 2>&1 || { tail -30 $SIM_OUT/build.log; exit 1; }
+    source install/setup.bash
+    python3 /src/mi_rover_description/sim/keyboard.py $SIM_OUT
+    ros2 launch /src/mi_rover_description/sim/typing_sim.launch.py > $SIM_OUT/sim.log 2>&1 &
+    python3 /src/mi_rover_description/sim/judge.py '"$N $SEED"

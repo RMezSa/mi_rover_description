@@ -35,7 +35,10 @@ class ArmBridge(Node):
         self.get_logger().info('arm_bridge listo')
 
     def _update(self, idx: int, value_rad: float):
-        self.joints[idx] = value_rad
+        # arm_node speaks the real arm's convention (0 = horizontal link, + = up).
+        # The URDF rests with the upper arm vertical and pitches the other way.
+        self.joints[idx] = (-value_rad, math.pi / 2 - value_rad, -value_rad,
+                            -value_rad, value_rad)[idx]
         self._received[idx] = True
         if all(self._received):
             self._pending = True
@@ -54,7 +57,7 @@ class ArmBridge(Node):
 
         point = JointTrajectoryPoint()
         point.positions = list(self.joints)
-        point.time_from_start = Duration(sec=1, nanosec=0)
+        point.time_from_start = Duration(sec=0, nanosec=100_000_000)
 
         goal.trajectory.points = [point]
         self._action_client.send_goal_async(goal)
