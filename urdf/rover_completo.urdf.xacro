@@ -32,7 +32,7 @@
   <xacro:arg name="cam_up" default="0.21"/>
   <xacro:arg name="cam_tilt" default="0.0"/>
   <xacro:arg name="cam_pan" default="0.0"/>
-  <xacro:arg name="cam_hz" default="15"/>
+  <xacro:arg name="cam_hz" default="30"/>
   <xacro:property name="cam_x" value="$(arg cam_up)"/>
   <xacro:property name="cam_y" value="$(arg cam_along)"/>
   <link name="camera_link">

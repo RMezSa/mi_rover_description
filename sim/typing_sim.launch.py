@@ -29,8 +29,9 @@ def generate_launch_description():
         deg = lambda name: float(os.environ.get(name) or 0)
         f.write(imperfect(model(cam_tilt=str(math.radians(deg('SIM_CAM_TILT_DEG'))),
                                 cam_pan=str(math.radians(deg('SIM_CAM_PAN_DEG'))),
-                                cam_hz=os.environ.get('SIM_CAM_HZ') or '15'),
+                                cam_hz=os.environ.get('SIM_CAM_HZ') or '30'),
                           deg('SIM_JOINT_ERR_DEG'), deg('SIM_PLAY_DEG'), int(os.environ.get('SIM_SEED') or 1)))
+    delayed = float(os.environ.get('SIM_CAM_DELAY_MS') or 0) > 0
     spawner = lambda c: Node(package='controller_manager', executable='spawner', arguments=[c])
     return LaunchDescription([
         ExecuteProcess(cmd=['ign', 'gazebo', '-v', '2', '-r', '-s', '--headless-rendering', world],
@@ -45,7 +46,9 @@ def generate_launch_description():
         Node(package='ros_gz_bridge', executable='parameter_bridge',
              arguments=['/zed/image@sensor_msgs/msg/Image[ignition.msgs.Image',
                         '/zed/camera_info@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo',
-                        '/model/mi_rover/pose@tf2_msgs/msg/TFMessage[ignition.msgs.Pose_V']),
+                        '/model/mi_rover/pose@tf2_msgs/msg/TFMessage[ignition.msgs.Pose_V'],
+             remappings=[('/zed/image', '/zed/image_now')] if delayed else []),
+        *([ExecuteProcess(cmd=['python3', os.path.join(here, 'delay.py')])] if delayed else []),
         Node(package='mi_rover_description', executable='arm_bridge.py'),
         Node(package='arm_ik', executable='arm_node',
              parameters=[{'publish_on_action': True, 'start_pose_deg': [0.0, 90.0, 0.0, 0.0, 0.0]}]),

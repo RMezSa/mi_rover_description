@@ -4,6 +4,7 @@ import json
 import math
 import os
 import random
+import re
 import subprocess
 import sys
 import time
@@ -17,7 +18,7 @@ from tf2_msgs.msg import TFMessage
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import Image, JointState
+from sensor_msgs.msg import CameraInfo, Image, JointState
 from std_msgs.msg import Bool, String
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -51,13 +52,15 @@ class Judge(Node):
         self.create_subscription(TFMessage, '/model/mi_rover/pose', self.on_pose, 50)
         self.image, self.joints, self.frames = None, {}, 0
         self.create_subscription(JointState, '/joint_states', self.on_joints, 10)
-        self.create_subscription(Image, '/zed/image', self.on_image, qos_profile_sensor_data)
+        self.create_subscription(CameraInfo, '/zed/camera_info', self.on_info, qos_profile_sensor_data)
 
     def on_joints(self, m):
         self.joints = {n: round(math.degrees(p), 1) for n, p in zip(m.name, m.position) if 'Joint' in n}
 
-    def on_image(self, m):
+    def on_info(self, m):
         self.frames += 1
+
+    def on_image(self, m):
         self.image = m
 
     def on_status(self, m):
@@ -143,13 +146,16 @@ def main():
         rows.append(dict(word=word, typed=j.typed, ok=ok, status=j.status, seconds=time.time()-t0,
                          pose=pose, errors=j.errors, depths=j.depths, joints=j.joints))
         j.typed, j.errors, errors, depths = [], [], j.errors, j.depths
+        j.image, sub = None, j.create_subscription(Image, '/zed/image', j.on_image, qos_profile_sensor_data)
+        j.wait(lambda: j.image, 2)
+        j.destroy_subscription(sub)
         if j.image:   # what the camera saw at the end of the trial
             cv2.imwrite(os.path.join(os.environ['SIM_OUT'], f'trial_{i+1}.jpg'),
                         CvBridge().imgmsg_to_cv2(j.image, 'bgr8'))
         e = [math.hypot(a, b) for _, a, b in errors]
         print(f"{i+1:3d} {word:7s}-> {''.join(k if len(k)==1 else '<'+k+'>' for k in rows[-1]['typed']):10s} "
-              f"{'OK  ' if ok else 'FAIL'} {rows[-1]['seconds']:5.1f}s  worst miss {max(e, default=float('nan')):4.1f} mm  shallowest {min(depths, default=float('nan')):3.1f} mm  {j.status}", flush=True)
-    fps, asked = j.frames / (time.time() - started), float(os.environ.get('SIM_CAM_HZ') or 15)
+              f"{'OK  ' if ok else 'FAIL'} {rows[-1]['seconds']:5.1f}s  worst miss {max(e, default=float('nan')):4.1f} mm  shallowest {min(depths, default=float('nan')):3.1f} mm  {rows[-1]['status']}", flush=True)
+    fps, asked = j.frames / (time.time() - started), float(os.environ.get('SIM_CAM_HZ') or 30)
     e = [math.hypot(a, b) for r in rows for _, a, b in r['errors']]
     letters = sum(len(r['word']) for r in rows)
     good = sum(a == b for r in rows for a, b in zip(r['word'], r['typed']))
@@ -157,8 +163,13 @@ def main():
           f"miss median {np.median(e) if e else float('nan'):.1f} mm, max {max(e, default=float('nan')):.1f} mm   "
           f"{sum(r['seconds'] for r in rows)/letters:.1f} s per letter   "
           f"software wrong about the tip by {np.median(j.belief) if j.belief else float('nan'):.1f} mm")
-    print(f'camera {fps:.0f} frames per second' + ('' if fps > 0.7*asked else
-          f', asked for {asked:.0f}: the computer is overloaded, do not trust this run'))
+    # The camera can keep its speed while the control loop falls behind, so count what the loop really used.
+    with open(os.path.join(os.environ['SIM_OUT'], 'sim.log'), errors='ignore') as f:
+        aligned = re.findall(r'error per frame \[([^\]]*)\].*took ([\d.]+) s', f.read())
+    seconds = sum(float(t) for _, t in aligned)
+    used = sum(len(x.split(',')) for x, _ in aligned) / seconds if seconds else float('nan')
+    print(f'camera {fps:.0f} frames per second, control loop used {used:.0f}' + ('' if min(fps, used) > 0.7*asked else
+          f'. Asked for {asked:.0f}: the computer could not keep up, so do not judge the loop tuning with this run'))
     json.dump(rows, open(os.path.join(os.environ['SIM_OUT'], f'result_{seed}.json'), 'w'), indent=1)
 
 
