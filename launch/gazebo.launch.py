@@ -61,15 +61,15 @@ def generate_launch_description():
         package='ros_gz_bridge',
         executable='parameter_bridge',
         arguments=[
-            '/world/empty/model/mi_rover/link/Chasis/sensor/camera_sensor/image'
+            '/zed/image'
             '@sensor_msgs/msg/Image[ignition.msgs.Image',
-            '/world/empty/model/mi_rover/link/Chasis/sensor/camera_sensor/camera_info'
+            '/zed/camera_info'
             '@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo',
         ],
         remappings=[
-            ('/world/empty/model/mi_rover/link/Chasis/sensor/camera_sensor/image',
+            ('/zed/image',
              '/zed2i/zed_node/rgb/color/rect/image'),
-            ('/world/empty/model/mi_rover/link/Chasis/sensor/camera_sensor/camera_info',
+            ('/zed/camera_info',
              '/zed2i/zed_node/rgb/color/rect/camera_info'),
         ],
         output='screen',

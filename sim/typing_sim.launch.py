@@ -1,0 +1,47 @@
+"""Headless typing simulation: Gazebo, arm, camera on the forearm, finger, keyboard."""
+import math
+import os
+
+import xacro
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import ExecuteProcess
+from launch_ros.actions import Node
+
+
+def generate_launch_description():
+    share = get_package_share_directory('mi_rover_description')
+    out = os.environ['SIM_OUT']
+    here = os.path.dirname(os.path.abspath(__file__))
+    world = os.path.join(out, 'world.sdf')
+    with open(os.path.join(here, 'world.sdf')) as f, open(world, 'w') as g:
+        g.write(f.read().replace('TEXTURE_PATH', os.path.join(out, 'keyboard.png')))
+    model = lambda **kw: xacro.process_file(os.path.join(share, 'urdf', 'rover_completo.urdf.xacro'),
+                                            mappings={'typing_sim': 'true', **kw}).toxml()
+    urdf = model()   # what the software believes
+    # What Gazebo builds: the same rover, with the camera tilted by an amount nobody tells the software.
+    real = os.path.join(out, 'real.urdf')
+    with open(real, 'w') as f:
+        rad = lambda name: str(math.radians(float(os.environ.get(name) or 0)))
+        f.write(model(cam_tilt=rad('SIM_CAM_TILT_DEG'), cam_pan=rad('SIM_CAM_PAN_DEG')))
+    spawner = lambda c: Node(package='controller_manager', executable='spawner', arguments=[c])
+    return LaunchDescription([
+        ExecuteProcess(cmd=['ign', 'gazebo', '-v', '2', '-r', '-s', '--headless-rendering', world],
+                       additional_env={'IGN_GAZEBO_RESOURCE_PATH': os.path.dirname(share),
+                                       'GZ_SIM_RESOURCE_PATH': os.path.dirname(share),
+                                       'IGN_GAZEBO_SYSTEM_PLUGIN_PATH': os.environ['LD_LIBRARY_PATH']}),
+        Node(package='robot_state_publisher', executable='robot_state_publisher',
+             parameters=[{'robot_description': urdf, 'publish_frequency': 100.0}]),
+        Node(package='ros_gz_sim', executable='create',
+             arguments=['-world', 'typing', '-file', real, '-name', 'mi_rover']),
+        spawner('joint_state_broadcaster'), spawner('brazo_controller'), spawner('finger_controller'),
+        Node(package='ros_gz_bridge', executable='parameter_bridge',
+             arguments=['/zed/image@sensor_msgs/msg/Image[ignition.msgs.Image',
+                        '/zed/camera_info@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo']),
+        Node(package='mi_rover_description', executable='arm_bridge.py'),
+        Node(package='arm_ik', executable='arm_node',
+             parameters=[{'publish_on_action': True, 'start_pose_deg': [0.0, 90.0, 0.0, 0.0, 0.0]}]),
+        Node(package='zed_aruco', executable='key_typer', output='screen',
+             parameters=[{'keymap': os.path.join(out, 'keymap.json'),
+                          'visual_servo': os.environ.get('SIM_SERVO', '1') != '0'}]),
+    ])

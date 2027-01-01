@@ -39,7 +39,7 @@
     <parent link="base" />
     <child link="Link_1" />
     <axis xyz="0 0 -1" />
-    <limit lower="-1.5708" upper="1.5708" effort="100.0" velocity="1.0" />
+    <limit lower="-1.5708" upper="1.5708" effort="100.0" velocity="10.0" />
   </joint>
 
   <link name="Link_2">
@@ -64,7 +64,10 @@
     <parent link="Link_1" />
     <child link="Link_2" />
     <axis xyz="0 0 1" />
-    <limit lower="-0.1745" upper="3.3161" effort="100.0" velocity="1.0" />
+    <!-- Velocity limits are 10, not 1: a joint that hits its limit in Gazebo runs past its target.
+         arm_node already limits the commanded speed. -->
+    <!-- Real arm: -10..190 deg with 0 = horizontal. Here 0 = vertical, so 90 - q. -->
+    <limit lower="-1.7453" upper="1.7453" effort="100.0" velocity="10.0" />
   </joint>
 
   <link name="Link_3">
@@ -89,7 +92,7 @@
     <parent link="Link_2" />
     <child link="Link_3" />
     <axis xyz="0 0 -1" />
-    <limit lower="-2.6180" upper="2.6180" effort="100.0" velocity="1.0" />
+    <limit lower="-2.6180" upper="2.6180" effort="100.0" velocity="10.0" />
   </joint>
 
   <link name="Link_4">
@@ -114,7 +117,7 @@
     <parent link="Link_3" />
     <child link="Link_4" />
     <axis xyz="0 0 1" />
-    <limit lower="-2.6180" upper="2.6180" effort="100.0" velocity="1.0" />
+    <limit lower="-2.6180" upper="2.6180" effort="100.0" velocity="10.0" />
   </joint>
 
   <link name="Link_5">
@@ -139,7 +142,7 @@
     <parent link="Link_4" />
     <child link="Link_5" />
     <axis xyz="0 0 1" />
-    <limit lower="-1.5708" upper="1.5708" effort="100.0" velocity="1.0" />
+    <limit lower="-1.5708" upper="1.5708" effort="100.0" velocity="10.0" />
   </joint>
 
   <ros2_control name="brazo_control" type="system">

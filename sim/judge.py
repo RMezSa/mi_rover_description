@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Runs typing trials and scores them. The controller never sees anything in here."""
+import json
+import math
+import os
+import random
+import subprocess
+import sys
+import time
+
+import cv2
+from cv_bridge import CvBridge
+import numpy as np
+import rclpy
+import tf2_ros
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
+from sensor_msgs.msg import Image, JointState
+from std_msgs.msg import String
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import keyboard  # noqa: E402
+
+PRESS_DEPTH = 0.002   # a key counts once the tip is 2 mm past the key surface
+
+
+def quat(q):
+    x, y, z, w = q.x, q.y, q.z, q.w
+    return np.array([[1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)],
+                     [2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w)],
+                     [2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)]])
+
+
+class Judge(Node):
+    def __init__(self):
+        super().__init__('judge')
+        self.buf = tf2_ros.Buffer()
+        tf2_ros.TransformListener(self.buf, self)
+        self.status = None
+        self.create_subscription(String, '/keyboard/typing_status', self.on_status, 10)
+        self.pub = self.create_publisher(String, '/keyboard/launch_key', 10)
+        self.keys = keyboard.keys()
+        self.typed, self.errors, self.down = [], [], False
+        self.pos, self.R, self.word = None, None, ''
+        self.peak, self.depths = 0.0, []
+        self.create_timer(0.005, self.watch)
+        self.image, self.joints = None, {}
+        self.create_subscription(JointState, '/joint_states', self.on_joints, 10)
+        self.create_subscription(Image, '/zed/image', self.on_image, qos_profile_sensor_data)
+
+    def on_joints(self, m):
+        self.joints = {n: round(math.degrees(p), 1) for n, p in zip(m.name, m.position) if 'Joint' in n}
+
+    def on_image(self, m):
+        self.image = m
+
+    def on_status(self, m):
+        self.status = m.data
+
+    def watch(self):
+        if self.pos is None:
+            return
+        try:
+            t = self.buf.lookup_transform('world', 'finger_tip', Time()).transform.translation
+        except tf2_ros.TransformException:
+            return
+        p = self.R.T @ (np.array([t.x, t.y, t.z]) - self.pos)
+        if p[2] > 0:
+            self.peak = max(self.peak, p[2])
+        elif self.peak > 0:
+            self.depths.append(round(1000*self.peak, 1))   # how far past the surface each push went
+            self.peak = 0.0
+        if p[2] < 0:
+            self.down = False
+        elif p[2] > PRESS_DEPTH and not self.down:
+            self.down = True
+            near = min(self.keys, key=lambda k: math.hypot(self.keys[k][0]-p[0], self.keys[k][1]-p[1]))
+            x, y, w, h = self.keys[near]
+            inside = abs(p[0]-x) < w/2 - .0015 and abs(p[1]-y) < h/2 - .0015
+            self.typed.append(near if inside else '?')
+            # Miss distance is to the key that was asked for, not to the nearest one.
+            n = len(self.typed) - 1
+            x, y = self.keys[self.word[n]][:2] if n < len(self.word) else (x, y)
+            self.errors.append((near, 1000*(p[0]-x), 1000*(p[1]-y)))
+
+    def place(self, x, y, z, yaw):
+        """Move the keyboard. x right, y down and z into the panel, seen from the rover."""
+        self.pos = np.array([x, y, z])
+        c, s = math.cos(yaw), math.sin(yaw)
+        self.R = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]])
+        req = (f'name: "keyboard", position: {{x: {x}, y: {y}, z: {z}}}, '
+               f'orientation: {{z: {math.sin(yaw/2)}, w: {math.cos(yaw/2)}}}')
+        r = subprocess.run(['ign', 'service', '-s', '/world/typing/set_pose', '--reqtype', 'ignition.msgs.Pose',
+                            '--reptype', 'ignition.msgs.Boolean', '--timeout', '2000', '--req', req],
+                           capture_output=True, text=True)
+        return 'true' in r.stdout
+
+    def wait(self, cond, seconds):
+        end = time.time() + seconds
+        while time.time() < end and not cond():
+            rclpy.spin_once(self, timeout_sec=0.02)
+        return cond()
+
+
+def main():
+    n, seed = int(sys.argv[1]), int(sys.argv[2])
+    rng = random.Random(seed)
+    rclpy.init()
+    j = Judge()
+    if not j.wait(lambda: j.status == 'ready', 25):
+        sys.exit('controller never became ready')
+    rows = []
+    for i in range(n):
+        word = ''.join(rng.choice('abcdefghijklmnopqrstuvwxyz') for _ in range(rng.randint(3, 6)))
+        pose = (1.07 + rng.uniform(-.03, .03), rng.uniform(-.05, .05),
+                0.80 + rng.uniform(-.04, .04), math.radians(rng.uniform(-8, 8)))
+        j.word = word
+        placed = j.place(*pose)
+        j.wait(lambda: False, 0.5)
+        # down=True: a key only counts after the finger has first been clear of the panel.
+        j.typed, j.errors, j.down, j.status, t0 = [], [], True, None, time.time()
+        j.peak, j.depths = 0.0, []
+        j.pub.publish(String(data=word))
+        j.wait(lambda: j.status is not None and j.status.startswith(('done', 'fail')), 90)
+        ok = placed and j.typed == list(word)
+        j.pos = None   # stop judging before the keyboard moves
+        rows.append(dict(word=word, typed=j.typed, ok=ok, status=j.status, seconds=time.time()-t0,
+                         pose=pose, errors=j.errors, depths=j.depths, joints=j.joints))
+        j.typed, j.errors, errors, depths = [], [], j.errors, j.depths
+        if j.image:   # what the camera saw at the end of the trial
+            cv2.imwrite(os.path.join(os.environ['SIM_OUT'], f'trial_{i+1}.jpg'),
+                        CvBridge().imgmsg_to_cv2(j.image, 'bgr8'))
+        e = [math.hypot(a, b) for _, a, b in errors]
+        print(f"{i+1:3d} {word:7s}-> {''.join(k if len(k)==1 else '<'+k+'>' for k in rows[-1]['typed']):10s} "
+              f"{'OK  ' if ok else 'FAIL'} {rows[-1]['seconds']:5.1f}s  worst miss {max(e, default=float('nan')):4.1f} mm  shallowest {min(depths, default=float('nan')):3.1f} mm  {j.status}", flush=True)
+    e = [math.hypot(a, b) for r in rows for _, a, b in r['errors']]
+    letters = sum(len(r['word']) for r in rows)
+    good = sum(a == b for r in rows for a, b in zip(r['word'], r['typed']))
+    print(f"\nWORDS {sum(r['ok'] for r in rows)}/{n}   LETTERS {good}/{letters}   "
+          f"miss median {np.median(e) if e else float('nan'):.1f} mm, max {max(e, default=float('nan')):.1f} mm   "
+          f"{sum(r['seconds'] for r in rows)/letters:.1f} s per letter")
+    json.dump(rows, open(os.path.join(os.environ['SIM_OUT'], f'result_{seed}.json'), 'w'), indent=1)
+
+
+if __name__ == '__main__':
+    main()
