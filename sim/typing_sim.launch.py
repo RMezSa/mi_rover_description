@@ -54,6 +54,7 @@ def generate_launch_description():
              parameters=[{'publish_on_action': True, 'start_pose_deg': [0.0, 90.0, 0.0, 0.0, 0.0]}]),
         Node(package='zed_aruco', executable='key_typer', output='screen',
              parameters=[{'keymap': os.path.join(out, 'keymap.json'),
+                          'save_look': os.path.join(out, 'look.png'),
                           'contact_sensor': os.environ.get('SIM_CONTACT') != 'none',
                           'visual_servo': os.environ.get('SIM_SERVO', '1') != '0',
                           'compensate_delay': os.environ.get('SIM_COMP') != '0',

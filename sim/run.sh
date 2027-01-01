@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # One command: build, launch, type random words on a moving keyboard, print the score.
-#   sim/run.sh [trials] [seed]        TYPING_REPO=<autonomous_typing_zed checkout>
+#   sim/run.sh [words] [seed]         TYPING_REPO=<autonomous_typing_zed checkout>, if it is not found by itself
+#   SIM_VIEW=1  open a window with the arm and what the camera sees; close it to finish
 #   SIM_CAM_TILT_DEG=1 / SIM_CAM_PAN_DEG=1  tilt the real camera down / turn it left, without telling the software
 #   SIM_JOINT_ERR_DEG=0.5  every arm joint is off by 0.5 degrees, in random directions
 #   SIM_PLAY_DEG=0.5       every arm joint has 0.5 degrees of free play that the encoders cannot see
+#   SIM_MARKER_SPREAD_MM=15  markers up to 15 mm from the usual spot, turned, with random numbers
 #   SIM_CONTACT=dead  the contact sensor never fires     SIM_CONTACT=none  there is no sensor
 #   SIM_GPU=cpu  do not use the NVIDIA card     SIM_GPU=/dev/dri/renderD129  use this graphics chip
 #   SIM_CAM_DELAY_MS=100  every image arrives this late
@@ -11,6 +13,8 @@
 #   SIM_SERVO=0  turn the camera loop off          SIM_TAG=x  keep results in a separate folder
 set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd); N=${1:-3}; SEED=${2:-1}
+NEXT_TO=$HERE/../../autonomous_typing_zed.worktrees/$(basename "$HERE")
+[ -z "$TYPING_REPO" ] && [ -d "$NEXT_TO/src" ] && TYPING_REPO=$(cd "$NEXT_TO" && pwd)
 : "${TYPING_REPO:?set TYPING_REPO to the autonomous_typing_zed checkout}"
 CACHE=${SIM_CACHE:-$HOME/.cache/typing_sim}; OUT=out_${SIM_TAG:+${SIM_TAG}_}$SEED; mkdir -p "$CACHE/$OUT"
 # Who draws the camera images: the NVIDIA card if there is one, else the processor.
@@ -31,8 +35,13 @@ else
   GPU="-e LIBGL_ALWAYS_SOFTWARE=1"; DRAW=processor
 fi
 echo "camera drawn by: $DRAW"
+VIEW=
+if [ -n "$SIM_VIEW" ]; then
+  VIEW="-e SIM_VIEW=1 -e DISPLAY=$DISPLAY -e QT_X11_NO_MITSHM=1 -v /tmp/.X11-unix:/tmp/.X11-unix"
+  [ "$DRAW" = "NVIDIA card" ] && VIEW="$VIEW -e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia"
+fi
 docker run --rm --network none --cpus "${SIM_CPUS:-8}" -u "$(id -u):$(id -g)" -e HOME=/tmp \
-  -e SIM_OUT=/cache/$OUT -e SIM_CAM_TILT_DEG -e SIM_CAM_PAN_DEG -e SIM_JOINT_ERR_DEG -e SIM_PLAY_DEG -e SIM_KP -e SIM_KI -e SIM_COMP -e SIM_CAM_HZ -e SIM_CAM_DELAY_MS -e SIM_CONTACT -e SIM_SEED=$SEED -e SIM_SERVO=${SIM_SERVO:-1} $GPU -e ROS_LOCALHOST_ONLY=1 -e IGN_IP=127.0.0.1 -e IGN_PARTITION=typing \
+  -e SIM_OUT=/cache/$OUT -e SIM_CAM_TILT_DEG -e SIM_CAM_PAN_DEG -e SIM_JOINT_ERR_DEG -e SIM_PLAY_DEG -e SIM_KP -e SIM_KI -e SIM_COMP -e SIM_CAM_HZ -e SIM_CAM_DELAY_MS -e SIM_CONTACT -e SIM_MARKER_SPREAD_MM -e SIM_SEED=$SEED -e SIM_SERVO=${SIM_SERVO:-1} $GPU $VIEW -e ROS_LOCALHOST_ONLY=1 -e IGN_IP=127.0.0.1 -e IGN_PARTITION=typing \
   -v "$HERE":/src/mi_rover_description:ro -v "$TYPING_REPO/src":/src/typing:ro -v "$CACHE":/cache \
   "${SIM_IMAGE:-ros2_humble_gazebo:latest}" bash -c '
     source /opt/ros/humble/setup.bash; cd /cache
@@ -41,4 +50,10 @@ docker run --rm --network none --cpus "${SIM_CPUS:-8}" -u "$(id -u):$(id -g)" -e
     source install/setup.bash
     python3 /src/mi_rover_description/sim/keyboard.py $SIM_OUT
     ros2 launch /src/mi_rover_description/sim/typing_sim.launch.py > $SIM_OUT/sim.log 2>&1 &
-    python3 /src/mi_rover_description/sim/judge.py '"$N $SEED"
+    if [ -n "$SIM_VIEW" ]; then
+      IGN_GAZEBO_RESOURCE_PATH=/cache/install/mi_rover_description/share \
+        ign gazebo -g --gui-config /src/mi_rover_description/sim/view.config > $SIM_OUT/view.log 2>&1 &
+      WINDOW=$!
+    fi
+    python3 /src/mi_rover_description/sim/judge.py '"$N $SEED"'
+    if [ -n "$SIM_VIEW" ]; then echo "Close the Gazebo window to finish."; wait $WINDOW; fi'
