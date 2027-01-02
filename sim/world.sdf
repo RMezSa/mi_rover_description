@@ -12,10 +12,10 @@
     <!-- No collision: the judge decides which key was pressed from the true tip position. -->
     <model name="keyboard"><static>true</static><pose>1.07 0 0.80 0 0 0</pose>
       <link name="link"><visual name="v">
-        <pose>0 0 0 0 -1.570796 0</pose>
+        <pose>KEY_HEIGHT 0 0 0 -1.570796 0</pose>
         <geometry><plane><normal>0 0 1</normal><size>0.30 0.56</size></plane></geometry>
         <material><diffuse>1 1 1 1</diffuse><specular>0 0 0 1</specular>
           <pbr><metal><albedo_map>TEXTURE_PATH</albedo_map><metalness>0</metalness><roughness>1</roughness></metal></pbr></material>
-      </visual></link></model>
+      </visual>RAISED_KEYS</link></model>
   </world>
 </sdf>

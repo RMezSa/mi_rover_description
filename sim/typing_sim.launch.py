@@ -11,6 +11,21 @@ from launch_ros.actions import Node
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from imperfect import imperfect  # noqa: E402
+from keyboard import CASE_H, CASE_W  # noqa: E402
+
+
+
+def raised_keys(out, high):
+    """The keyboard as a dark box standing out from the panel, with the keys drawn on its face."""
+    return f"""
+      <visual name="case"><pose>{high/2 + 0.0005} 0 0 0 0 0</pose>
+        <geometry><box><size>{high} {CASE_W} {CASE_H}</size></box></geometry>
+        <material><ambient>.06 .06 .06 1</ambient><diffuse>.06 .06 .06 1</diffuse><specular>0 0 0 1</specular></material></visual>
+      <visual name="face"><pose>0 0 0 0 -1.570796 0</pose>
+        <geometry><plane><normal>0 0 1</normal><size>{CASE_H} {CASE_W}</size></plane></geometry>
+        <material><diffuse>1 1 1 1</diffuse><specular>0 0 0 1</specular>
+          <pbr><metal><albedo_map>{os.path.join(out, 'face_turned.png')}</albedo_map><metalness>0</metalness><roughness>1</roughness></metal></pbr></material>
+      </visual>"""
 
 
 def generate_launch_description():
@@ -19,7 +34,10 @@ def generate_launch_description():
     here = os.path.dirname(os.path.abspath(__file__))
     world = os.path.join(out, 'world.sdf')
     with open(os.path.join(here, 'world.sdf')) as f, open(world, 'w') as g:
-        g.write(f.read().replace('TEXTURE_PATH', os.path.join(out, 'keyboard.png')))
+        # The model's origin is the surface of the keys. The panel with the markers is behind it.
+        high = float(os.environ.get('SIM_KEY_HEIGHT_MM') or 0) / 1000
+        g.write(f.read().replace('TEXTURE_PATH', os.path.join(out, 'keyboard.png'))
+                .replace('KEY_HEIGHT', str(high)).replace('RAISED_KEYS', raised_keys(out, high) if high else ''))
     model = lambda **kw: xacro.process_file(os.path.join(share, 'urdf', 'rover_completo.urdf.xacro'),
                                             mappings={'typing_sim': 'true', **kw}).toxml()
     urdf = model()   # what the software believes

@@ -26,25 +26,32 @@
     <origin xyz="0.22 0.0 0.475" rpy="0 0 0"/>
   </joint>
 
-  <!-- ZED 2i on a post on the forearm (Link_3), before the wrist. Position estimated from a
-       photo, NOT measured. Local axes of Link_3: +y along the forearm, -x is up. -->
-  <xacro:arg name="cam_along" default="0.17"/>
-  <xacro:arg name="cam_up" default="0.21"/>
+  <!-- ZED 2i on a post on Link_4, after Joint_4, so it tilts with the gripper. Position estimated
+       from photos (3 cm either way), NOT measured. cam_along: from the Joint_4 axis forward to the
+       camera; cam_up: from the middle of the tube up to it. It looks 20 degrees down, because
+       looking straight ahead it cannot see the fingertip or the key while pressing.
+       Local axes of Link_4: -y along the arm, -x is up. -->
+  <xacro:arg name="cam_along" default="0.16"/>
+  <xacro:arg name="cam_up" default="0.17"/>
+  <xacro:arg name="cam_down_deg" default="20"/>
+  <!-- cam_tilt and cam_pan: small hidden errors that the simulator adds, in radians -->
   <xacro:arg name="cam_tilt" default="0.0"/>
   <xacro:arg name="cam_pan" default="0.0"/>
   <xacro:arg name="cam_hz" default="30"/>
+  <xacro:property name="cam_down" value="$(arg cam_down_deg)"/>
+  <xacro:property name="cam_error" value="$(arg cam_tilt)"/>
   <xacro:property name="cam_x" value="$(arg cam_up)"/>
   <xacro:property name="cam_y" value="$(arg cam_along)"/>
   <link name="camera_link">
     <visual><geometry><box size="0.03 0.175 0.03"/></geometry><material name=""><color rgba="0.1 0.1 0.1 1"/></material></visual>
     <inertial><mass value="0.17"/><inertia ixx="4e-4" ixy="0" ixz="0" iyy="3e-5" iyz="0" izz="4e-4"/></inertial>
   </link>
-  <!-- camera_mount turns Link_3 axes into x forward, y left, z up; cam_tilt pitches the camera down, cam_pan turns it left -->
+  <!-- camera_mount turns Link_4 axes into x forward, y left, z up; then the camera is pitched down and cam_pan turns it left -->
   <link name="camera_mount"/>
-  <joint name="camera_mount_joint" type="fixed"><parent link="Link_3"/><child link="camera_mount"/>
-    <origin xyz="${-float(cam_x)} ${cam_y} -0.077" rpy="${-pi/2} 0 ${pi/2}"/></joint>
+  <joint name="camera_mount_joint" type="fixed"><parent link="Link_4"/><child link="camera_mount"/>
+    <origin xyz="${-float(cam_x)} ${-float(cam_y)} -0.0057" rpy="${pi/2} 0 ${-pi/2}"/></joint>
   <joint name="camera_joint" type="fixed"><parent link="camera_mount"/><child link="camera_link"/>
-    <origin xyz="0 0 0" rpy="0 $(arg cam_tilt) $(arg cam_pan)"/></joint>
+    <origin xyz="0 0 0" rpy="0 ${radians(float(cam_down)) + float(cam_error)} $(arg cam_pan)"/></joint>
   <link name="camera_optical_frame"/>
   <joint name="camera_optical_joint" type="fixed"><parent link="camera_link"/><child link="camera_optical_frame"/>
     <origin xyz="0.02 0 0" rpy="${-pi/2} 0 ${-pi/2}"/></joint>

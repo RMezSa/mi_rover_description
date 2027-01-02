@@ -77,7 +77,10 @@ def texture(path, markers, face, ppm=5000):
         if len(label) == 1:
             cv2.putText(im, label.upper(), px(x - .004, y + .004), 0, 1.4, (230, 230, 230), 3)
     (x0, y0), (x1, y1) = px(-CASE_W / 2, -CASE_H / 2), px(CASE_W / 2, CASE_H / 2)
+    if os.path.exists('/photo.png'):        # SIM_PHOTO: a real keyboard instead of the drawn one
+        im[y0:y1, x0:x1] = cv2.resize(cv2.imread('/photo.png'), (x1 - x0, y1 - y0), interpolation=cv2.INTER_CUBIC)
     cv2.imwrite(face, cv2.resize(im[y0:y1, x0:x1], (round(CASE_W*1000), round(CASE_H*1000)), interpolation=cv2.INTER_AREA))
+    cv2.imwrite(os.path.join(os.path.dirname(face), 'face_turned.png'), cv2.rotate(im[y0:y1, x0:x1], cv2.ROTATE_90_CLOCKWISE))
     d = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
     m = round(MARKER * ppm)
     for x, y, angle, i in markers:
