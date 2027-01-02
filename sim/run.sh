@@ -15,6 +15,11 @@
 #   SIM_WOBBLE_DEG=1       the arm stands on a spring: its weight bends it 1 degree and it swings after every move
 #   SIM_STICK_DEG=0.1      the motors ignore moves smaller than 0.1 degrees
 #   SIM_MARKER_SPREAD_MM=15  markers up to 15 mm from the usual spot, turned, with random numbers
+#   SIM_PLACE_CM=15 SIM_PLACE_DEG=10  rover and keyboard badly placed: up to 15 cm off in every direction, and up to
+#               10 degrees turned, tilted and rolled. Not part of SIM_REAL
+#   SIM_PLACE="x y z yaw tilt roll"  exactly this far off, in cm and degrees: farther, left, up, turned, leaning back, rolled
+#               Several separated by ; are used in turn, one for each word
+#   SIM_ARM_START_DEG=20  the arm starts each word with every joint up to 20 degrees from the usual start
 #   SIM_SUN=1  a low sun from a random side, with the shadows of the arm and a post on the keys, and camera noise
 #   SIM_EXPOSURE=3 / SIM_EXPOSURE=0.1  too much or too little light in the camera     SIM_WARM=0.5  sunset colours
 #   SIM_KEY_HEIGHT_MM=35  the keys stand 35 mm in front of the panel with the markers
@@ -70,7 +75,7 @@ if [ -n "$SIM_VIEW" ]; then
   [ "$DRAW" = "NVIDIA card" ] && VIEW="$VIEW -e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia"
 fi
 docker run --rm ${ASK:+-it -e SIM_ASK=1} -e SIM_WORDS="$WORDS" --network none --cpus "${SIM_CPUS:-8}" --shm-size 3g -e FASTRTPS_DEFAULT_PROFILES_FILE=/src/mi_rover_description/sim/dds.xml -u "$(id -u):$(id -g)" -e HOME=/tmp \
-  -e SIM_OUT=/cache/$OUT -e SIM_CAM_TILT_DEG -e SIM_CAM_PAN_DEG -e SIM_JOINT_ERR_DEG -e SIM_PLAY_DEG -e SIM_BASE_PLAY_DEG -e SIM_WOBBLE_DEG -e SIM_STICK_DEG -e SIM_SUN -e SIM_FAULT -e SIM_EXPOSURE -e SIM_WARM -e SIM_KP -e SIM_KI -e SIM_COMP -e SIM_CAM_HZ -e SIM_CAM_DELAY_MS -e SIM_CONTACT -e SIM_MARKER_SPREAD_MM -e SIM_RECORD -e SIM_KEY_HEIGHT_MM -e SIM_SEED=$SEED -e SIM_SERVO=${SIM_SERVO:-1} $GPU $VIEW "${PHOTO[@]}" -e ROS_LOCALHOST_ONLY=1 -e IGN_IP=127.0.0.1 -e IGN_PARTITION=typing \
+  -e SIM_OUT=/cache/$OUT -e SIM_CAM_TILT_DEG -e SIM_CAM_PAN_DEG -e SIM_JOINT_ERR_DEG -e SIM_PLAY_DEG -e SIM_BASE_PLAY_DEG -e SIM_WOBBLE_DEG -e SIM_STICK_DEG -e SIM_SUN -e SIM_FAULT -e SIM_EXPOSURE -e SIM_WARM -e SIM_KP -e SIM_KI -e SIM_COMP -e SIM_CAM_HZ -e SIM_CAM_DELAY_MS -e SIM_CONTACT -e SIM_PLACE -e SIM_PLACE_CM -e SIM_PLACE_DEG -e SIM_ARM_START_DEG -e SIM_MARKER_SPREAD_MM -e SIM_RECORD -e SIM_KEY_HEIGHT_MM -e SIM_SEED=$SEED -e SIM_SERVO=${SIM_SERVO:-1} $GPU $VIEW "${PHOTO[@]}" -e ROS_LOCALHOST_ONLY=1 -e IGN_IP=127.0.0.1 -e IGN_PARTITION=typing \
   -v "$HERE":/src/mi_rover_description:ro -v "$TYPING_REPO/src":/src/typing:ro -v "$CACHE":/cache \
   "${SIM_IMAGE:-ros2_humble_gazebo:latest}" bash -c '
     source /opt/ros/humble/setup.bash; cd /cache

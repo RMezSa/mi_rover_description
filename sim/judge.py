@@ -14,17 +14,19 @@ from cv_bridge import CvBridge
 import numpy as np
 import rclpy
 import tf2_ros
+from geometry_msgs.msg import Quaternion
 from tf2_msgs.msg import TFMessage
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image, JointState
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Float64, String
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keyboard  # noqa: E402
 
 PRESS_DEPTH = 0.002   # a key counts once the tip is 2 mm past the key surface
+JAWS = np.array([[0, 0.040, 0.144], [0, -0.132, 0.144]])   # the ends of the open gripper, in the frame of Link_5
 TRIP_DEPTH = 0.003    # the fingertip switch is stiffer than the key, so it trips after the key does
 
 
@@ -59,6 +61,23 @@ def words(n, rng):
             yield ''.join(rng.choice('abcdefghijklmnopqrstuvwxyz') for _ in range(rng.randint(3, 6)))
 
 
+def placement(rng, i):
+    """Where the keyboard is, seen from the rover: x, y, z in metres, then yaw, tilt and roll in radians.
+
+    Only where one is from the other matters, so this also stands for a rover parked in the wrong place.
+    """
+    exact = os.environ.get('SIM_PLACE')
+    cm, deg = (float(os.environ.get(k) or 0) for k in ('SIM_PLACE_CM', 'SIM_PLACE_DEG'))
+    if exact:
+        each = exact.split(';')
+        off = [float(v) for v in each[i % len(each)].split()] + [0.0]*6
+    elif cm or deg:
+        off = [rng.uniform(-cm, cm) for _ in range(3)] + [rng.uniform(-deg, deg) for _ in range(3)]
+    else:
+        off = [100*rng.uniform(-.03, .03), 100*rng.uniform(-.05, .05), 100*rng.uniform(-.04, .04), rng.uniform(-8, 8), 0, 0]
+    return (1.07 + off[0]/100, off[1]/100, 0.80 + off[2]/100, *(math.radians(v) for v in off[3:6]))
+
+
 class Judge(Node):
     def __init__(self):
         super().__init__('judge')
@@ -72,11 +91,13 @@ class Judge(Node):
         self.stuck_pub = self.create_publisher(Bool, '/sim/finger_stuck', 1)
         self.safety, self.raw = '', {}
         self.create_subscription(String, '/keyboard/safety', lambda m: setattr(self, 'safety', m.data), 10)
+        self.joint_pubs = [self.create_publisher(Float64, f'/arm_teleop/joint{i}', 1) for i in range(1, 5)]
         self.go_pub = self.create_publisher(Bool, '/keyboard/go', 10)      # the operator's button
         self.keys = keyboard.keys()
         self.typed, self.errors, self.down = [], [], False
         self.pos, self.R, self.word = None, None, ''
         self.path = []     # the true fingertip over time, to measure wobble
+        self.jaw, self.key_height = -1e3, float(os.environ.get('SIM_KEY_HEIGHT_MM') or 0)     # mm the gripper went in
         self.peak, self.depths = 0.0, []
         self.contact_pub = self.create_publisher(Bool, '/keyboard/contact_pressed', 10)   # the simulated sensor
         self.belief = []   # how far the real tip is from where the software believes it is, in mm
@@ -104,12 +125,21 @@ class Judge(Node):
                 p, at = t.transform.translation, t.header.stamp
                 self.path.append([at.sec + at.nanosec*1e-9, p.x, p.y, p.z])
                 self.watch(p)
+            if t.child_frame_id.split('::')[-1].split('/')[-1] == 'Link_5' and self.pos is not None:
+                p = t.transform.translation
+                jaws = JAWS @ quat(t.transform.rotation).T + [p.x, p.y, p.z]
+                for x, y, z in (jaws - self.pos) @ self.R:
+                    if abs(x) < keyboard.PANEL_W/2 and abs(y) < keyboard.PANEL_H/2:
+                        on_keys = abs(x) < keyboard.CASE_W/2 and abs(y) < keyboard.CASE_H/2
+                        self.jaw = max(self.jaw, float(1000*z) - (0 if on_keys else self.key_height))
 
     def watch(self, t):
         """t is the true fingertip position from Gazebo. The rover model sits at the world origin."""
         if self.pos is None:
             return
         p = self.R.T @ (np.array([t.x, t.y, t.z]) - self.pos)
+        if abs(p[0]) > keyboard.PANEL_W/2 or abs(p[1]) > keyboard.PANEL_H/2:
+            p[2] = -1.0      # beside the panel there is nothing to touch
         if os.environ.get('SIM_CONTACT') not in ('dead', 'none'):
             self.contact_pub.publish(Bool(data=bool(p[2] > TRIP_DEPTH)))
         if p[2] > 0:
@@ -135,13 +165,29 @@ class Judge(Node):
             except tf2_ros.TransformException:
                 pass
 
-    def place(self, x, y, z, yaw):
-        """Move the keyboard. x right, y down and z into the panel, seen from the rover."""
+    def start_arm(self, rng, deg):
+        """Leave the arm somewhere else, as a person would: every joint up to deg from the usual start."""
+        now = [-self.joints['Joint_1'], 90 - self.joints['Joint_2'], -self.joints['Joint_3'], -self.joints['Joint_4']]
+        to = [q + rng.uniform(-deg, deg) for q in (0, 90, 0, 0)]
+        steps = int(max(abs(a - b) for a, b in zip(now, to))) + 1
+        for n in range(1, steps + 1):       # one degree at a time
+            for pub, a, b in zip(self.joint_pubs, now, to):
+                pub.publish(Float64(data=a + (b - a)*n/steps))
+            self.wait(lambda: False, 0.03)
+        self.wait(lambda: False, 1.0)
+        return to
+
+    def place(self, x, y, z, yaw, tilt=0.0, roll=0.0):
+        """Move the keyboard. x right, y down and z into the panel, seen from the rover.
+
+        yaw: turned to one side. tilt: the top leans away. roll: one end higher than the other.
+        """
         self.pos = np.array([x, y, z])
-        c, s = math.cos(yaw), math.sin(yaw)
-        self.R = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]])
+        (a, b), (c, d), (e, f) = ((math.cos(v/2), math.sin(v/2)) for v in (yaw, tilt, roll))
+        q = Quaternion(w=a*c*e + b*d*f, x=a*c*f - b*d*e, y=a*d*e + b*c*f, z=b*c*e - a*d*f)
+        self.R = quat(q) @ np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]])
         req = (f'name: "keyboard", position: {{x: {x}, y: {y}, z: {z}}}, '
-               f'orientation: {{z: {math.sin(yaw/2)}, w: {math.cos(yaw/2)}}}')
+               f'orientation: {{x: {q.x}, y: {q.y}, z: {q.z}, w: {q.w}}}')
         r = subprocess.run(['ign', 'service', '-s', '/world/typing/set_pose', '--reqtype', 'ignition.msgs.Pose',
                             '--reptype', 'ignition.msgs.Boolean', '--timeout', '2000', '--req', req],
                            capture_output=True, text=True)
@@ -219,14 +265,17 @@ def main():
             break
     rows, frames, watched = [], 0, 0.0
     for i, word in enumerate(words(n, rng)):
-        pose = (1.07 + rng.uniform(-.03, .03), rng.uniform(-.05, .05),
-                0.80 + rng.uniform(-.04, .04), math.radians(rng.uniform(-8, 8)))
+        pose = placement(rng, i)
         j.word = labels(word)
         placed = j.place(*pose)
         j.wait(lambda: False, 0.5)
+        if os.environ.get('SIM_ARM_START_DEG'):
+            j.go_pub.publish(Bool(data=False))      # the arm node lets go of the joints while it is stopped
+            j.wait(lambda: False, 1.2)
+            j.start_arm(rng, float(os.environ['SIM_ARM_START_DEG']))
         # down=True: a key only counts after the finger has first been clear of the panel.
         j.typed, j.errors, j.down, j.status, t0 = [], [], True, None, time.time()
-        j.peak, j.depths = 0.0, []
+        j.peak, j.depths, j.jaw = 0.0, [], -1e3
         for go in (False, True):      # a new attempt: the button has to be released and pressed
             j.go_pub.publish(Bool(data=go))
             j.wait(lambda: False, 0.2)
@@ -237,10 +286,10 @@ def main():
             j.fault(os.environ['SIM_FAULT'], ended)
         j.wait(ended, 5 if os.environ.get('SIM_FAULT') not in (None, '', 'hiccup') else 60 + 25*len(word))
         frames, watched = frames + j.frames, watched + time.time() - t0
-        ok = placed and j.typed == j.word
+        ok = bool(placed and j.typed == j.word and j.jaw < 0)
         j.pos = None   # stop judging before the keyboard moves
         rows.append(dict(word=word, typed=j.typed, ok=ok, status=j.status, seconds=time.time()-t0,
-                         pose=pose, errors=j.errors, depths=j.depths, joints=j.joints))
+                         pose=pose, errors=j.errors, depths=j.depths, gripper=j.jaw, joints=j.joints))
         j.typed, j.errors, errors, depths = [], [], j.errors, j.depths
         j.image, sub = None, j.create_subscription(Image, '/zed/image', j.on_image, qos_profile_sensor_data)
         j.wait(lambda: j.image, 2)
@@ -250,7 +299,7 @@ def main():
                         CvBridge().imgmsg_to_cv2(j.image, 'bgr8'))
         e = [math.hypot(a, b) for _, a, b in errors]
         print(f"{i+1:3d} {word:7s}-> {''.join(k if len(k)==1 else '<'+k+'>' for k in rows[-1]['typed']):10s} "
-              f"{'OK  ' if ok else 'FAIL'} {rows[-1]['seconds']:5.1f}s  worst miss {max(e, default=float('nan')):4.1f} mm  shallowest {min(depths, default=float('nan')):3.1f} mm  {rows[-1]['status']}", flush=True)
+              f"{'OK  ' if ok else 'FAIL'} {rows[-1]['seconds']:5.1f}s  worst miss {max(e, default=float('nan')):4.1f} mm  shallowest {min(depths, default=float('nan')):3.1f} mm  gripper {'HIT the keyboard, ' if rows[-1]['gripper'] > 0 else ''}{abs(rows[-1]['gripper']):.0f} mm {'deep' if rows[-1]['gripper'] > 0 else 'away'}  {rows[-1]['status']}", flush=True)
     if not rows:
         return
     fps, asked = frames / watched, float(os.environ.get('SIM_CAM_HZ') or 30)
