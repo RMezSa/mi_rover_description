@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# One command: build, launch, type random words on a moving keyboard, print the score.
-#   sim/run.sh [words] [seed]         TYPING_REPO=<autonomous_typing_zed checkout>, if it is not found by itself
+# One command: build, launch, type words on a keyboard that moves for each one, print the score.
+#   sim/run.sh             ask for words, one at a time
+#   sim/run.sh rover       type this word (or several: sim/run.sh rover mars)
+#   sim/run.sh 3 1         type 3 random words; the second number picks which ones
+#   TYPING_REPO=<autonomous_typing_zed checkout>, if it is not found by itself
 #   SIM_VIEW=1  open a window with the arm and what the camera sees; close it to finish
 #   SIM_CAM_TILT_DEG=1 / SIM_CAM_PAN_DEG=1  tilt the real camera down / turn it left, without telling the software
 #   SIM_JOINT_ERR_DEG=0.5  every arm joint is off by 0.5 degrees, in random directions
@@ -14,7 +17,12 @@
 #   SIM_KP=1.0 / SIM_KI=0  try other loop gains     SIM_COMP=0  no delay compensation     SIM_CAM_HZ=15  camera speed (a ZED 2i at 1080p does 15 or 30)
 #   SIM_SERVO=0  turn the camera loop off          SIM_TAG=x  keep results in a separate folder
 set -e
-HERE=$(cd "$(dirname "$0")/.." && pwd); N=${1:-3}; SEED=${2:-1}
+HERE=$(cd "$(dirname "$0")/.." && pwd); SEED=${SIM_SEED:-1}; N=3; WORDS=; ASK=
+case "$1" in
+  '') [ -t 0 ] && ASK=1 ;;
+  *[!0-9]*) WORDS=$(printf '%s\n' "$@") ;;
+  *) N=$1; SEED=${2:-$SEED} ;;
+esac
 NEXT_TO=$HERE/../../autonomous_typing_zed.worktrees/$(basename "$HERE")
 [ -z "$TYPING_REPO" ] && [ -d "$NEXT_TO/src" ] && TYPING_REPO=$(cd "$NEXT_TO" && pwd)
 : "${TYPING_REPO:?set TYPING_REPO to the autonomous_typing_zed checkout}"
@@ -44,7 +52,7 @@ if [ -n "$SIM_VIEW" ]; then
   VIEW="-e SIM_VIEW=1 -e DISPLAY=$DISPLAY -e QT_X11_NO_MITSHM=1 -v /tmp/.X11-unix:/tmp/.X11-unix"
   [ "$DRAW" = "NVIDIA card" ] && VIEW="$VIEW -e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia"
 fi
-docker run --rm --network none --cpus "${SIM_CPUS:-8}" -u "$(id -u):$(id -g)" -e HOME=/tmp \
+docker run --rm ${ASK:+-it -e SIM_ASK=1} -e SIM_WORDS="$WORDS" --network none --cpus "${SIM_CPUS:-8}" -u "$(id -u):$(id -g)" -e HOME=/tmp \
   -e SIM_OUT=/cache/$OUT -e SIM_CAM_TILT_DEG -e SIM_CAM_PAN_DEG -e SIM_JOINT_ERR_DEG -e SIM_PLAY_DEG -e SIM_KP -e SIM_KI -e SIM_COMP -e SIM_CAM_HZ -e SIM_CAM_DELAY_MS -e SIM_CONTACT -e SIM_MARKER_SPREAD_MM -e SIM_KEY_HEIGHT_MM -e SIM_SEED=$SEED -e SIM_SERVO=${SIM_SERVO:-1} $GPU $VIEW "${PHOTO[@]}" -e ROS_LOCALHOST_ONLY=1 -e IGN_IP=127.0.0.1 -e IGN_PARTITION=typing \
   -v "$HERE":/src/mi_rover_description:ro -v "$TYPING_REPO/src":/src/typing:ro -v "$CACHE":/cache \
   "${SIM_IMAGE:-ros2_humble_gazebo:latest}" bash -c '

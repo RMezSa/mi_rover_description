@@ -35,6 +35,30 @@ def quat(q):
                      [2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)]])
 
 
+def labels(word):
+    """The keys that type this word."""
+    return ['space' if c == ' ' else c for c in word]
+
+
+def words(n, rng):
+    """The words to type: given on the command line, asked for one at a time, or random."""
+    given = [w.strip().lower() for w in os.environ.get('SIM_WORDS', '').splitlines() if w.strip()]
+    if given:
+        yield from given
+    elif os.environ.get('SIM_ASK'):
+        while True:
+            try:
+                word = input('\nWord to type (just Enter to finish): ').strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                return
+            if not word:
+                return
+            yield word
+    else:
+        for _ in range(n):
+            yield ''.join(rng.choice('abcdefghijklmnopqrstuvwxyz') for _ in range(rng.randint(3, 6)))
+
+
 class Judge(Node):
     def __init__(self):
         super().__init__('judge')
@@ -127,21 +151,21 @@ def main():
     j = Judge()
     if not j.wait(lambda: j.status == 'ready', 25):
         sys.exit('controller never became ready')
-    rows = []
-    j.frames, started = 0, time.time()
-    for i in range(n):
-        word = ''.join(rng.choice('abcdefghijklmnopqrstuvwxyz') for _ in range(rng.randint(3, 6)))
+    rows, frames, watched = [], 0, 0.0
+    for i, word in enumerate(words(n, rng)):
         pose = (1.07 + rng.uniform(-.03, .03), rng.uniform(-.05, .05),
                 0.80 + rng.uniform(-.04, .04), math.radians(rng.uniform(-8, 8)))
-        j.word = word
+        j.word = labels(word)
         placed = j.place(*pose)
         j.wait(lambda: False, 0.5)
         # down=True: a key only counts after the finger has first been clear of the panel.
         j.typed, j.errors, j.down, j.status, t0 = [], [], True, None, time.time()
         j.peak, j.depths = 0.0, []
         j.pub.publish(String(data=word))
-        j.wait(lambda: j.status is not None and j.status.startswith(('done', 'fail')), 90)
-        ok = placed and j.typed == list(word)
+        j.frames = 0
+        j.wait(lambda: j.status is not None and j.status.startswith(('done', 'fail')), 30 + 12*len(word))
+        frames, watched = frames + j.frames, watched + time.time() - t0
+        ok = placed and j.typed == j.word
         j.pos = None   # stop judging before the keyboard moves
         rows.append(dict(word=word, typed=j.typed, ok=ok, status=j.status, seconds=time.time()-t0,
                          pose=pose, errors=j.errors, depths=j.depths, joints=j.joints))
@@ -155,11 +179,13 @@ def main():
         e = [math.hypot(a, b) for _, a, b in errors]
         print(f"{i+1:3d} {word:7s}-> {''.join(k if len(k)==1 else '<'+k+'>' for k in rows[-1]['typed']):10s} "
               f"{'OK  ' if ok else 'FAIL'} {rows[-1]['seconds']:5.1f}s  worst miss {max(e, default=float('nan')):4.1f} mm  shallowest {min(depths, default=float('nan')):3.1f} mm  {rows[-1]['status']}", flush=True)
-    fps, asked = j.frames / (time.time() - started), float(os.environ.get('SIM_CAM_HZ') or 30)
+    if not rows:
+        return
+    fps, asked = frames / watched, float(os.environ.get('SIM_CAM_HZ') or 30)
     e = [math.hypot(a, b) for r in rows for _, a, b in r['errors']]
     letters = sum(len(r['word']) for r in rows)
-    good = sum(a == b for r in rows for a, b in zip(r['word'], r['typed']))
-    print(f"\nWORDS {sum(r['ok'] for r in rows)}/{n}   LETTERS {good}/{letters}   "
+    good = sum(a == b for r in rows for a, b in zip(labels(r['word']), r['typed']))
+    print(f"\nWORDS {sum(r['ok'] for r in rows)}/{len(rows)}   LETTERS {good}/{letters}   "
           f"miss median {np.median(e) if e else float('nan'):.1f} mm, max {max(e, default=float('nan')):.1f} mm   "
           f"{sum(r['seconds'] for r in rows)/letters:.1f} s per letter   "
           f"software wrong about the tip by {np.median(j.belief) if j.belief else float('nan'):.1f} mm")
