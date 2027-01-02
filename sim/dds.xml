@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand camera images between programs whole, through shared memory. The default cuts each one into
+     about a hundred pieces, and on a busy computer one lost piece loses the image. -->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>shared_memory</transport_id>
+      <type>SHM</type>
+      <segment_size>67108864</segment_size>
+      <maxMessageSize>16777216</maxMessageSize>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="whole_images" is_default_profile="true">
+    <rtps>
+      <userTransports><transport_id>shared_memory</transport_id></userTransports>
+      <useBuiltinTransports>false</useBuiltinTransports>
+    </rtps>
+  </participant>
+</profiles>

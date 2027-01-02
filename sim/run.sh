@@ -69,7 +69,7 @@ if [ -n "$SIM_VIEW" ]; then
   VIEW="-e SIM_VIEW=1 -e DISPLAY=$DISPLAY -e QT_X11_NO_MITSHM=1 -v /tmp/.X11-unix:/tmp/.X11-unix"
   [ "$DRAW" = "NVIDIA card" ] && VIEW="$VIEW -e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia"
 fi
-docker run --rm ${ASK:+-it -e SIM_ASK=1} -e SIM_WORDS="$WORDS" --network none --cpus "${SIM_CPUS:-8}" -u "$(id -u):$(id -g)" -e HOME=/tmp \
+docker run --rm ${ASK:+-it -e SIM_ASK=1} -e SIM_WORDS="$WORDS" --network none --cpus "${SIM_CPUS:-8}" --shm-size 3g -e FASTRTPS_DEFAULT_PROFILES_FILE=/src/mi_rover_description/sim/dds.xml -u "$(id -u):$(id -g)" -e HOME=/tmp \
   -e SIM_OUT=/cache/$OUT -e SIM_CAM_TILT_DEG -e SIM_CAM_PAN_DEG -e SIM_JOINT_ERR_DEG -e SIM_PLAY_DEG -e SIM_BASE_PLAY_DEG -e SIM_WOBBLE_DEG -e SIM_STICK_DEG -e SIM_SUN -e SIM_FAULT -e SIM_EXPOSURE -e SIM_WARM -e SIM_KP -e SIM_KI -e SIM_COMP -e SIM_CAM_HZ -e SIM_CAM_DELAY_MS -e SIM_CONTACT -e SIM_MARKER_SPREAD_MM -e SIM_RECORD -e SIM_KEY_HEIGHT_MM -e SIM_SEED=$SEED -e SIM_SERVO=${SIM_SERVO:-1} $GPU $VIEW "${PHOTO[@]}" -e ROS_LOCALHOST_ONLY=1 -e IGN_IP=127.0.0.1 -e IGN_PARTITION=typing \
   -v "$HERE":/src/mi_rover_description:ro -v "$TYPING_REPO/src":/src/typing:ro -v "$CACHE":/cache \
   "${SIM_IMAGE:-ros2_humble_gazebo:latest}" bash -c '
