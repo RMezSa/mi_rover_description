@@ -24,7 +24,7 @@
 #   SIM_CONTACT=dead  the contact sensor never fires     SIM_CONTACT=none  there is no sensor
 #   SIM_GPU=cpu  do not use the NVIDIA card     SIM_GPU=/dev/dri/renderD129  use this graphics chip
 #   SIM_CAM_DELAY_MS=100  every image arrives this late
-#   SIM_KP=1.0 / SIM_KI=0  try other loop gains     SIM_COMP=0  no delay compensation     SIM_CAM_HZ=15  camera speed (a ZED 2i at 1080p does 15 or 30)
+#   SIM_KP=4.0 / SIM_KI=0.5  try other loop gains     SIM_COMP=0  no delay compensation     SIM_CAM_HZ=15  camera speed (a ZED 2i at 1080p does 15 or 30)
 #   SIM_SERVO=0  turn the camera loop off          SIM_TAG=x  keep results in a separate folder
 set -e
 if [ -n "$SIM_REAL" ]; then
