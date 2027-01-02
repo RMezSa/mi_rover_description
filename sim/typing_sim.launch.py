@@ -70,7 +70,6 @@ def generate_launch_description():
                           deg('SIM_JOINT_ERR_DEG'), deg('SIM_PLAY_DEG'), int(os.environ.get('SIM_SEED') or 1),
                           float(os.environ['SIM_BASE_PLAY_DEG']) if os.environ.get('SIM_BASE_PLAY_DEG') else None,
                           deg('SIM_WOBBLE_DEG')))
-    sticky = float(os.environ.get('SIM_STICK_DEG') or 0) > 0
     show = bool(os.environ.get('SIM_VIEW') or os.environ.get('SIM_RECORD'))
     delayed = float(os.environ.get('SIM_CAM_DELAY_MS') or 0) > 0
     lit = any(os.environ.get(k) not in (None, '', '0') for k in ('SIM_SUN', 'SIM_EXPOSURE', 'SIM_WARM'))
@@ -81,7 +80,8 @@ def generate_launch_description():
                                        'GZ_SIM_RESOURCE_PATH': os.path.dirname(share),
                                        'IGN_GAZEBO_SYSTEM_PLUGIN_PATH': os.environ['LD_LIBRARY_PATH']}),
         Node(package='robot_state_publisher', executable='robot_state_publisher',
-             parameters=[{'robot_description': urdf, 'publish_frequency': 100.0}]),
+             parameters=[{'robot_description': urdf, 'publish_frequency': 100.0}],
+             remappings=[('joint_states', '/joint_states_known')]),
         Node(package='ros_gz_sim', executable='create',
              arguments=['-world', 'typing', '-file', real, '-name', 'mi_rover']),
         spawner('joint_state_broadcaster'), spawner('brazo_controller'), spawner('finger_controller'),
@@ -93,11 +93,12 @@ def generate_launch_description():
              [('/zed/image', '/zed/image_now')] if delayed else []),
         *([ExecuteProcess(cmd=['python3', os.path.join(here, 'light.py')])] if lit else []),
         *([ExecuteProcess(cmd=['python3', os.path.join(here, 'delay.py')])] if delayed else []),
-        Node(package='mi_rover_description', executable='arm_bridge.py',
-             remappings=[(f'arm_teleop/joint{i}', f'motor/joint{i}') for i in range(1, 5)] if sticky else []),
-        *([ExecuteProcess(cmd=['python3', os.path.join(here, 'sticky.py')])] if sticky else []),
+        ExecuteProcess(cmd=['python3', os.path.join(here, 'rover.py')], output='screen'),
         Node(package='arm_ik', executable='arm_node',
-             parameters=[{'publish_on_action': True, 'start_pose_deg': [0.0, 90.0, 0.0, 0.0, 0.0]}]),
+             output='screen',
+             parameters=[{'publish_on_action': True, 'start_pose_deg': [0.0, 90.0, 0.0, 0.0, 0.0],
+                          'max_step_deg_per_tick': 0.6,      # 30 degrees a second
+                          'joint_state_topic': '/arm_feedback', 'joint_state_in_degrees': True}]),
         Node(package='zed_aruco', executable='key_typer', output='screen',
              parameters=[{'keymap': os.path.join(out, 'keymap.json'),
                           'save_look': os.path.join(out, 'look.png'),

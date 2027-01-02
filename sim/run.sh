@@ -19,6 +19,8 @@
 #   SIM_EXPOSURE=3 / SIM_EXPOSURE=0.1  too much or too little light in the camera     SIM_WARM=0.5  sunset colours
 #   SIM_KEY_HEIGHT_MM=35  the keys stand 35 mm in front of the panel with the markers
 #   SIM_PHOTO=file.png  a straight photo of the real keyboard, cut at its edges, instead of the drawn one
+#   SIM_FAULT=stop|manual|crash|camera|jam  break that in the middle of the word and measure what the arm does next
+#   SIM_FAULT=hiccup  the camera stops for a moment, and it has to go on typing
 #   SIM_CONTACT=dead  the contact sensor never fires     SIM_CONTACT=none  there is no sensor
 #   SIM_GPU=cpu  do not use the NVIDIA card     SIM_GPU=/dev/dri/renderD129  use this graphics chip
 #   SIM_CAM_DELAY_MS=100  every image arrives this late
@@ -68,7 +70,7 @@ if [ -n "$SIM_VIEW" ]; then
   [ "$DRAW" = "NVIDIA card" ] && VIEW="$VIEW -e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia"
 fi
 docker run --rm ${ASK:+-it -e SIM_ASK=1} -e SIM_WORDS="$WORDS" --network none --cpus "${SIM_CPUS:-8}" -u "$(id -u):$(id -g)" -e HOME=/tmp \
-  -e SIM_OUT=/cache/$OUT -e SIM_CAM_TILT_DEG -e SIM_CAM_PAN_DEG -e SIM_JOINT_ERR_DEG -e SIM_PLAY_DEG -e SIM_BASE_PLAY_DEG -e SIM_WOBBLE_DEG -e SIM_STICK_DEG -e SIM_SUN -e SIM_EXPOSURE -e SIM_WARM -e SIM_KP -e SIM_KI -e SIM_COMP -e SIM_CAM_HZ -e SIM_CAM_DELAY_MS -e SIM_CONTACT -e SIM_MARKER_SPREAD_MM -e SIM_RECORD -e SIM_KEY_HEIGHT_MM -e SIM_SEED=$SEED -e SIM_SERVO=${SIM_SERVO:-1} $GPU $VIEW "${PHOTO[@]}" -e ROS_LOCALHOST_ONLY=1 -e IGN_IP=127.0.0.1 -e IGN_PARTITION=typing \
+  -e SIM_OUT=/cache/$OUT -e SIM_CAM_TILT_DEG -e SIM_CAM_PAN_DEG -e SIM_JOINT_ERR_DEG -e SIM_PLAY_DEG -e SIM_BASE_PLAY_DEG -e SIM_WOBBLE_DEG -e SIM_STICK_DEG -e SIM_SUN -e SIM_FAULT -e SIM_EXPOSURE -e SIM_WARM -e SIM_KP -e SIM_KI -e SIM_COMP -e SIM_CAM_HZ -e SIM_CAM_DELAY_MS -e SIM_CONTACT -e SIM_MARKER_SPREAD_MM -e SIM_RECORD -e SIM_KEY_HEIGHT_MM -e SIM_SEED=$SEED -e SIM_SERVO=${SIM_SERVO:-1} $GPU $VIEW "${PHOTO[@]}" -e ROS_LOCALHOST_ONLY=1 -e IGN_IP=127.0.0.1 -e IGN_PARTITION=typing \
   -v "$HERE":/src/mi_rover_description:ro -v "$TYPING_REPO/src":/src/typing:ro -v "$CACHE":/cache \
   "${SIM_IMAGE:-ros2_humble_gazebo:latest}" bash -c '
     source /opt/ros/humble/setup.bash; cd /cache

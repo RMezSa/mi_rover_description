@@ -67,6 +67,11 @@ class Judge(Node):
         self.status = None
         self.create_subscription(String, '/keyboard/typing_status', self.on_status, 10)
         self.pub = self.create_publisher(String, '/keyboard/launch_key', 10)
+        self.mode_pub = self.create_publisher(String, '/arm_mode/current', 10)
+        self.jam_pub = self.create_publisher(Bool, '/sim/jam', 10)
+        self.safety, self.raw = '', {}
+        self.create_subscription(String, '/keyboard/safety', lambda m: setattr(self, 'safety', m.data), 10)
+        self.go_pub = self.create_publisher(Bool, '/keyboard/go', 10)      # the operator's button
         self.keys = keyboard.keys()
         self.typed, self.errors, self.down = [], [], False
         self.pos, self.R, self.word = None, None, ''
@@ -80,6 +85,7 @@ class Judge(Node):
         self.create_subscription(CameraInfo, '/zed/camera_info', self.on_info, qos_profile_sensor_data)
 
     def on_joints(self, m):
+        self.raw = dict(zip(m.name, m.position))
         self.joints = {n: round(math.degrees(p), 1) for n, p in zip(m.name, m.position) if 'Joint' in n}
 
     def on_info(self, m):
@@ -140,6 +146,48 @@ class Judge(Node):
                            capture_output=True, text=True)
         return 'true' in r.stdout
 
+    def fault(self, name, ended):
+        """Break something in the middle of the word, when the finger is going out to the second key."""
+        finger = lambda: 1000*self.raw.get('finger_joint', 0.0)
+        arm = lambda: np.degrees([self.raw[f'Joint_{i}'] for i in range(1, 5)])
+        pushing = lambda: len(self.typed) == 1 and not self.down and finger() > 5
+        moving = lambda: len(self.typed) == 1 and self.down is False and finger() < 1
+        # A jam only shows when the arm has to move, so break that one between two keys.
+        self.wait(lambda: ended() or (moving if name == 'jam' else pushing)(), 90)
+        if ended():
+            print(f'FAULT {name}: never got to cause it, {self.status}')
+            return
+        if name == 'hiccup':       # the camera misses more than a second: it should go on typing
+            subprocess.run(['pkill', '-STOP', '-f', 'sim/light.py'])
+            self.wait(lambda: False, 1.3)
+            subprocess.run(['pkill', '-CONT', '-f', 'sim/light.py'])
+            print('FAULT hiccup: the camera stopped for 1.3 s')
+            return
+        end = time.time() + 15
+        if name == 'crash':
+            subprocess.run(['pkill', '-STOP', '-f', 'lib/zed_aruco/key_typer'])
+        if name == 'camera':
+            subprocess.run(['pkill', '-STOP', '-f', 'sim/light.py'])
+        if name == 'stop':
+            self.go_pub.publish(Bool(data=False))
+        if name == 'jam':
+            self.jam_pub.publish(Bool(data=True))
+        t0, when = time.time(), None
+        before = arm()
+        while time.time() < end:
+            if name == 'manual':
+                self.mode_pub.publish(String(data='jog'))
+            self.wait(lambda: False, 0.05)
+            if when is None and self.safety.startswith('stopped'):
+                when, held, out, letters = time.time() - t0, arm(), finger(), len(self.typed)
+                self.wait(lambda: False, 0.3)      # the order needs a moment to reach the motors
+                held, out = arm(), finger()
+        if when is None:
+            print(f'FAULT {name}: NOT CAUGHT. Arm moved {np.abs(arm() - before).max():.1f} deg, finger at {finger():.0f} mm')
+            return
+        print(f'FAULT {name}: caught after {when:.2f} s ({self.safety}). In the seconds after that the arm moved '
+              f'{np.abs(arm() - held).max():.2f} deg and the finger {finger() - out:+.1f} mm; letters typed later: {len(self.typed) - letters}', flush=True)
+
     def wait(self, cond, seconds):
         end = time.time() + seconds
         while time.time() < end and not cond():
@@ -154,6 +202,11 @@ def main():
     j = Judge()
     if not j.wait(lambda: j.status == 'ready', 25):
         sys.exit('controller never became ready')
+    for _ in range(20):      # Gazebo stutters while it loads; an operator would not start before a steady picture
+        j.frames = 0
+        j.wait(lambda: False, 1.5)
+        if j.frames > 0.8*1.5*float(os.environ.get('SIM_CAM_HZ') or 30):
+            break
     rows, frames, watched = [], 0, 0.0
     for i, word in enumerate(words(n, rng)):
         pose = (1.07 + rng.uniform(-.03, .03), rng.uniform(-.05, .05),
@@ -164,9 +217,15 @@ def main():
         # down=True: a key only counts after the finger has first been clear of the panel.
         j.typed, j.errors, j.down, j.status, t0 = [], [], True, None, time.time()
         j.peak, j.depths = 0.0, []
+        for go in (False, True):      # a new attempt: the button has to be released and pressed
+            j.go_pub.publish(Bool(data=go))
+            j.wait(lambda: False, 0.2)
         j.pub.publish(String(data=word))
         j.frames = 0
-        j.wait(lambda: j.status is not None and j.status.startswith(('done', 'fail')), 30 + 12*len(word))
+        ended = lambda: j.status is not None and j.status.startswith(('done', 'fail'))
+        if os.environ.get('SIM_FAULT'):
+            j.fault(os.environ['SIM_FAULT'], ended)
+        j.wait(ended, 5 if os.environ.get('SIM_FAULT') not in (None, '', 'hiccup') else 60 + 25*len(word))
         frames, watched = frames + j.frames, watched + time.time() - t0
         ok = placed and j.typed == j.word
         j.pos = None   # stop judging before the keyboard moves
