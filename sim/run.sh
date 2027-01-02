@@ -19,7 +19,7 @@
 #   SIM_EXPOSURE=3 / SIM_EXPOSURE=0.1  too much or too little light in the camera     SIM_WARM=0.5  sunset colours
 #   SIM_KEY_HEIGHT_MM=35  the keys stand 35 mm in front of the panel with the markers
 #   SIM_PHOTO=file.png  a straight photo of the real keyboard, cut at its edges, instead of the drawn one
-#   SIM_FAULT=stop|manual|crash|camera|jam  break that in the middle of the word and measure what the arm does next
+#   SIM_FAULT=stop|manual|crash|camera|jam|finger  break that in the middle of the word and measure what the arm does next
 #   SIM_FAULT=hiccup  the camera stops for a moment, and it has to go on typing
 #   SIM_CONTACT=dead  the contact sensor never fires     SIM_CONTACT=none  there is no sensor
 #   SIM_GPU=cpu  do not use the NVIDIA card     SIM_GPU=/dev/dri/renderD129  use this graphics chip

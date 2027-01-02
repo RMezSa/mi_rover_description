@@ -3,6 +3,7 @@
 Finger:   the real actuator only understands out (1), in (-1) and stop (0), and nothing tells where it is.
           It obeys the last order forever, the worst its firmware could do. Its speed is a hidden guess.
 Motors:   0.1 s behind their orders. With SIM_STICK_DEG a joint ignores moves smaller than that. /sim/jam makes the shoulder stop dead.
+          /sim/finger_stuck: the finger goes out but no longer comes in.
 Feedback: the angles of joints 1 to 4 in the arm's own convention, in degrees.
 """
 import math
@@ -24,7 +25,7 @@ class Rover(Node):
         super().__init__('simulated_rover')
         seed = int(os.environ.get('SIM_SEED') or 1)
         self.speed = 0.020 * random.Random(3000 + seed).uniform(0.8, 1.2)
-        self.stick, self.at, self.jam = float(os.environ.get('SIM_STICK_DEG') or 0), {}, False
+        self.stick, self.at, self.jam, self.stuck = float(os.environ.get('SIM_STICK_DEG') or 0), {}, False, False
         self.orders, self.out = [(0.0, 0.0)], 0.0
         self.finger = self.create_publisher(JointTrajectory, '/finger_controller/joint_trajectory', 1)
         self.known = self.create_publisher(JointState, '/joint_states_known', 10)
@@ -32,6 +33,7 @@ class Rover(Node):
         self.create_subscription(Float64, '/arm_teleop/linear_actuator', self.on_finger, 10)
         self.create_subscription(JointState, '/joint_states', self.on_joints, 10)
         self.create_subscription(Bool, '/sim/jam', lambda m: setattr(self, 'jam', m.data), 1)
+        self.create_subscription(Bool, '/sim/finger_stuck', lambda m: setattr(self, 'stuck', m.data), 1)
         self.arm, self.arm_sent = self.create_publisher(JointTrajectory, '/brazo_controller/joint_trajectory', 1), None
         for i in range(1, 5):
             self.create_subscription(Float64, f'/arm_teleop/joint{i}', lambda m, i=i: self.on_joint(i, m.data), 1)
@@ -67,7 +69,7 @@ class Rover(Node):
             return
         self.orders.pop(0)
         order = self.orders[0][1]
-        to = STROKE if order > 0 else 0.0 if order < 0 else self.out
+        to = STROKE if order > 0 else 0.0 if order < 0 and not self.stuck else self.out
         seconds = max(abs(to - self.out) / self.speed, 0.02)
         p = JointTrajectoryPoint(positions=[to])
         p.time_from_start.sec, p.time_from_start.nanosec = int(seconds), int(seconds % 1 * 1e9)

@@ -69,6 +69,7 @@ class Judge(Node):
         self.pub = self.create_publisher(String, '/keyboard/launch_key', 10)
         self.mode_pub = self.create_publisher(String, '/arm_mode/current', 10)
         self.jam_pub = self.create_publisher(Bool, '/sim/jam', 10)
+        self.stuck_pub = self.create_publisher(Bool, '/sim/finger_stuck', 1)
         self.safety, self.raw = '', {}
         self.create_subscription(String, '/keyboard/safety', lambda m: setattr(self, 'safety', m.data), 10)
         self.go_pub = self.create_publisher(Bool, '/keyboard/go', 10)      # the operator's button
@@ -162,6 +163,15 @@ class Judge(Node):
             self.wait(lambda: False, 1.3)
             subprocess.run(['pkill', '-CONT', '-f', 'sim/light.py'])
             print('FAULT hiccup: the camera stopped for 1.3 s')
+            return
+        if name == 'finger':       # it stays out: the arm must not move with it there
+            self.stuck_pub.publish(Bool(data=True))
+            self.wait(lambda: ended() or len(self.typed) == 2, 60)      # until then it still goes to that key
+            held, moved = arm(), 0.0
+            while not ended():
+                self.wait(lambda: False, 0.05)
+                moved = max(moved, np.abs(arm() - held).max())
+            print(f'FAULT finger: {self.status}. The arm moved {moved:.2f} deg with the finger {finger():.0f} mm out', flush=True)
             return
         end = time.time() + 15
         if name == 'crash':
