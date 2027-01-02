@@ -6,9 +6,9 @@
     <plugin filename="ignition-gazebo-user-commands-system" name="ignition::gazebo::systems::UserCommands"/>
     <plugin filename="ignition-gazebo-scene-broadcaster-system" name="ignition::gazebo::systems::SceneBroadcaster"/>
     <plugin filename="ignition-gazebo-sensors-system" name="ignition::gazebo::systems::Sensors"><render_engine>ogre2</render_engine></plugin>
-    <scene><ambient>0.7 0.7 0.7 1</ambient><background>0.6 0.7 0.9 1</background></scene>
-    <light name="sun" type="directional"><cast_shadows>false</cast_shadows><pose>0 0 10 0 0 0</pose>
-      <diffuse>0.9 0.9 0.9 1</diffuse><specular>0 0 0 1</specular><direction>0.8 0.1 -0.6</direction></light>
+    <scene><shadows>SHADOWS</shadows><ambient>AMBIENT</ambient><background>0.6 0.7 0.9 1</background></scene>
+    <light name="sun" type="directional"><cast_shadows>SHADOWS</cast_shadows><pose>0 0 10 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse><specular>0 0 0 1</specular><direction>SUN_FROM</direction></light>
     <!-- No collision: the judge decides which key was pressed from the true tip position. -->
     <model name="keyboard"><static>true</static><pose>1.07 0 0.80 0 0 0</pose>
       <link name="link"><visual name="v">
@@ -16,6 +16,6 @@
         <geometry><plane><normal>0 0 1</normal><size>0.30 0.56</size></plane></geometry>
         <material><diffuse>1 1 1 1</diffuse><specular>0 0 0 1</specular>
           <pbr><metal><albedo_map>TEXTURE_PATH</albedo_map><metalness>0</metalness><roughness>1</roughness></metal></pbr></material>
-      </visual>RAISED_KEYS</link></model>
+      </visual>RAISED_KEYS</link></model>POST
   </world>
 </sdf>

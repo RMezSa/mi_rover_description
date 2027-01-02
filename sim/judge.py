@@ -70,6 +70,7 @@ class Judge(Node):
         self.keys = keyboard.keys()
         self.typed, self.errors, self.down = [], [], False
         self.pos, self.R, self.word = None, None, ''
+        self.path = []     # the true fingertip over time, to measure wobble
         self.peak, self.depths = 0.0, []
         self.contact_pub = self.create_publisher(Bool, '/keyboard/contact_pressed', 10)   # the simulated sensor
         self.belief = []   # how far the real tip is from where the software believes it is, in mm
@@ -93,7 +94,9 @@ class Judge(Node):
     def on_pose(self, m):
         for t in m.transforms:
             if t.child_frame_id.split('::')[-1].split('/')[-1] == 'finger_tip':
-                self.watch(t.transform.translation)
+                p, at = t.transform.translation, t.header.stamp
+                self.path.append([at.sec + at.nanosec*1e-9, p.x, p.y, p.z])
+                self.watch(p)
 
     def watch(self, t):
         """t is the true fingertip position from Gazebo. The rover model sits at the world origin."""
@@ -196,6 +199,7 @@ def main():
     used = sum(len(x.split(',')) for x, _ in aligned) / seconds if seconds else float('nan')
     print(f'camera {fps:.0f} frames per second, control loop used {used:.0f}' + ('' if min(fps, used) > 0.7*asked else
           f'. Asked for {asked:.0f}: the computer could not keep up, so do not judge the loop tuning with this run'))
+    json.dump(j.path, open(os.path.join(os.environ['SIM_OUT'], 'tip_path.json'), 'w'))
     json.dump(rows, open(os.path.join(os.environ['SIM_OUT'], f'result_{seed}.json'), 'w'), indent=1)
 
 

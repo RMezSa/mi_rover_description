@@ -1,6 +1,7 @@
 """Headless typing simulation: Gazebo, arm, camera on the forearm, finger, keyboard."""
 import math
 import os
+import random
 import sys
 
 import xacro
@@ -28,6 +29,21 @@ def raised_keys(out, high):
       </visual>"""
 
 
+def sunlight(on, seed):
+    """Flat light, or a low sun from a random side that casts shadows, also of a post beside the keyboard."""
+    if not on:
+        return {'SHADOWS': 'false', 'AMBIENT': '0.7 0.7 0.7 1', 'SUN_FROM': '0.8 0.1 -0.6', 'POST': ''}
+    rng = random.Random(2000 + seed)
+    side, down = rng.choice((-1, 1)) * rng.uniform(0.2, 0.7), rng.uniform(0.4, 0.9)
+    # Put the post on the line from the keyboard to the sun, so that its shadow falls on the keys.
+    x, y = 1.05 - 0.25*0.8, rng.uniform(-0.1, 0.1) - 0.25*side
+    post = f"""
+    <model name="post"><static>true</static><pose>{x} {y} {0.80 + 0.25*down + 0.30} 0 0 0</pose>
+      <link name="link"><visual name="v"><geometry><box><size>0.02 0.03 0.5</size></box></geometry>
+        <material><diffuse>.5 .5 .5 1</diffuse></material></visual></link></model>"""
+    return {'SHADOWS': 'true', 'AMBIENT': '0.2 0.2 0.22 1', 'SUN_FROM': f'0.8 {side} {-down}', 'POST': post}
+
+
 def generate_launch_description():
     share = get_package_share_directory('mi_rover_description')
     out = os.environ['SIM_OUT']
@@ -36,7 +52,10 @@ def generate_launch_description():
     with open(os.path.join(here, 'world.sdf')) as f, open(world, 'w') as g:
         # The model's origin is the surface of the keys. The panel with the markers is behind it.
         high = float(os.environ.get('SIM_KEY_HEIGHT_MM') or 0) / 1000
-        g.write(f.read().replace('TEXTURE_PATH', os.path.join(out, 'keyboard.png'))
+        text = f.read()
+        for word, value in sunlight(os.environ.get('SIM_SUN') == '1', int(os.environ.get('SIM_SEED') or 1)).items():
+            text = text.replace(word, value)
+        g.write(text.replace('TEXTURE_PATH', os.path.join(out, 'keyboard.png'))
                 .replace('KEY_HEIGHT', str(high)).replace('RAISED_KEYS', raised_keys(out, high) if high else ''))
     model = lambda **kw: xacro.process_file(os.path.join(share, 'urdf', 'rover_completo.urdf.xacro'),
                                             mappings={'typing_sim': 'true', **kw}).toxml()
@@ -48,9 +67,13 @@ def generate_launch_description():
         f.write(imperfect(model(cam_tilt=str(math.radians(deg('SIM_CAM_TILT_DEG'))),
                                 cam_pan=str(math.radians(deg('SIM_CAM_PAN_DEG'))),
                                 cam_hz=os.environ.get('SIM_CAM_HZ') or '30'),
-                          deg('SIM_JOINT_ERR_DEG'), deg('SIM_PLAY_DEG'), int(os.environ.get('SIM_SEED') or 1)))
+                          deg('SIM_JOINT_ERR_DEG'), deg('SIM_PLAY_DEG'), int(os.environ.get('SIM_SEED') or 1),
+                          float(os.environ['SIM_BASE_PLAY_DEG']) if os.environ.get('SIM_BASE_PLAY_DEG') else None,
+                          deg('SIM_WOBBLE_DEG')))
+    sticky = float(os.environ.get('SIM_STICK_DEG') or 0) > 0
     show = bool(os.environ.get('SIM_VIEW') or os.environ.get('SIM_RECORD'))
     delayed = float(os.environ.get('SIM_CAM_DELAY_MS') or 0) > 0
+    lit = any(os.environ.get(k) not in (None, '', '0') for k in ('SIM_SUN', 'SIM_EXPOSURE', 'SIM_WARM'))
     spawner = lambda c: Node(package='controller_manager', executable='spawner', arguments=[c])
     return LaunchDescription([
         ExecuteProcess(cmd=['ign', 'gazebo', '-v', '2', '-r', '-s', '--headless-rendering', world],
@@ -66,9 +89,13 @@ def generate_launch_description():
              arguments=['/zed/image@sensor_msgs/msg/Image[ignition.msgs.Image',
                         '/zed/camera_info@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo',
                         '/model/mi_rover/pose@tf2_msgs/msg/TFMessage[ignition.msgs.Pose_V'],
-             remappings=[('/zed/image', '/zed/image_now')] if delayed else []),
+             remappings=[('/zed/image', '/zed/image_raw')] if lit else
+             [('/zed/image', '/zed/image_now')] if delayed else []),
+        *([ExecuteProcess(cmd=['python3', os.path.join(here, 'light.py')])] if lit else []),
         *([ExecuteProcess(cmd=['python3', os.path.join(here, 'delay.py')])] if delayed else []),
-        Node(package='mi_rover_description', executable='arm_bridge.py'),
+        Node(package='mi_rover_description', executable='arm_bridge.py',
+             remappings=[(f'arm_teleop/joint{i}', f'motor/joint{i}') for i in range(1, 5)] if sticky else []),
+        *([ExecuteProcess(cmd=['python3', os.path.join(here, 'sticky.py')])] if sticky else []),
         Node(package='arm_ik', executable='arm_node',
              parameters=[{'publish_on_action': True, 'start_pose_deg': [0.0, 90.0, 0.0, 0.0, 0.0]}]),
         Node(package='zed_aruco', executable='key_typer', output='screen',
