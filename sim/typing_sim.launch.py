@@ -49,6 +49,7 @@ def generate_launch_description():
                                 cam_pan=str(math.radians(deg('SIM_CAM_PAN_DEG'))),
                                 cam_hz=os.environ.get('SIM_CAM_HZ') or '30'),
                           deg('SIM_JOINT_ERR_DEG'), deg('SIM_PLAY_DEG'), int(os.environ.get('SIM_SEED') or 1)))
+    show = bool(os.environ.get('SIM_VIEW') or os.environ.get('SIM_RECORD'))
     delayed = float(os.environ.get('SIM_CAM_DELAY_MS') or 0) > 0
     spawner = lambda c: Node(package='controller_manager', executable='spawner', arguments=[c])
     return LaunchDescription([
@@ -78,4 +79,7 @@ def generate_launch_description():
                           'compensate_delay': os.environ.get('SIM_COMP') != '0',
                           **{k: float(os.environ['SIM_' + k.upper()]) for k in ('kp', 'ki')
                              if os.environ.get('SIM_' + k.upper())}}]),
+        *([Node(package='zed_aruco', executable='vision_view', output='screen',
+                parameters=[{'keymap': os.path.join(out, 'keymap.json'), 'record': out,
+                             'window': bool(os.environ.get('SIM_VIEW'))}])] if show else []),
     ])
